@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Absolute Padam — Movies &amp; TV Series</title>
+  <meta name="description"
+    content="Browse trending movies and TV series across languages and genres, watch trailers and find where to watch. No login needed.">
+  <link rel="icon" type="image/png" href="assets/wolf-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@700;800&family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Inter:wght@600;700;800&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="nav" id="navbar">
+    <a class="logo" href="./" id="logoLink">
+      <img class="logo-mark-img" src="assets/wolf-logo.png" alt="">
+      <span class="logo-wordmark">
+        <span class="logo-en">ABSOLUTE</span>
+        <span class="logo-ml" lang="ml">പടം</span>
+      </span>
+    </a>
+
+    <form id="searchForm" class="search-wrap" role="search">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input id="q" type="search" placeholder="Search movies &amp; series…" aria-label="Search movies and TV series"
+        autocomplete="off">
+      <button type="button" id="clearSearch" class="search-clear" aria-label="Clear search" hidden>&times;</button>
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+    </form>
+
+    <div class="nav-right">
+      <nav class="tabs" id="navTabs" role="tablist" aria-label="Browse category">
+        <span class="tab-indicator" id="tabIndicator" aria-hidden="true"></span>
+        <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="home">Home</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="movies">Movies</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-tab="tv">TV Series</button>
+      </nav>
+
+      <div class="lang-dropdown" id="langDropdown">
+        <button type="button" class="lang-trigger" id="langTrigger" aria-haspopup="listbox" aria-expanded="false"
+          aria-label="Filter by language">
+          <svg class="lang-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M3.6 9h16.8M3.6 15h16.8"></path>
+            <path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z"></path>
+          </svg>
+          <span class="lang-current" id="langLabel">All Languages</span>
+          <svg class="lang-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+
+        <ul class="lang-menu" id="langMenu" role="listbox" aria-label="Languages" hidden>
+          <li role="option" class="lang-option is-selected" data-lang="all" aria-selected="true" tabindex="-1">
+            <span class="lang-name">All Languages</span>
+            <span class="lang-native">Global</span>
+          </li>
+          <li role="option" class="lang-option" data-lang="en" aria-selected="false" tabindex="-1">
+            <span class="lang-name">English</span>
+            <span class="lang-native">EN</span>
+          </li>
+          <li role="option" class="lang-option" data-lang="ml" aria-selected="false" tabindex="-1">
+            <span class="lang-name">Malayalam</span>
+            <span class="lang-native">മലയാളം</span>
+          </li>
+          <li role="option" class="lang-option" data-lang="hi" aria-selected="false" tabindex="-1">
+            <span class="lang-name">Hindi</span>
+            <span class="lang-native">हिन्दी</span>
+          </li>
+          <li role="option" class="lang-option" data-lang="ta" aria-selected="false" tabindex="-1">
+            <span class="lang-name">Tamil</span>
+            <span class="lang-native">தமிழ்</span>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </header>
+
+  <main id="mainContent">
+    <section id="hero" class="hero" aria-label="Featured spotlight"></section>
+    <nav id="genreBar" class="genre-bar" aria-label="Jump to genre" hidden></nav>
+    <div id="rows" class="rows"></div>
+
+    <section id="results" class="grid-section" hidden>
+      <div class="results-head">
+        <h2 id="resultsTitle"></h2>
+        <button type="button" id="backBrowse" class="pill-btn">Back to browse</button>
+      </div>
+      <div id="grid" class="grid"></div>
+    </section>
+  </main>
+
+  <div id="modal" class="modal" data-close hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Title details">
+      <button type="button" class="close" data-close aria-label="Close">&times;</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="playerModal" class="player-modal" hidden>
+    <div class="player-shell" role="dialog" aria-modal="true" aria-label="Video player">
+      <div id="playerContent"></div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="footer-inner">
+      <p class="footer-brand"><strong>Absolute Padam</strong> — Cinema discovery across English, Malayalam, Hindi &amp;
+        Tamil.</p>
+      <p>Movie and TV series data and images come from TMDB. This product uses the TMDB API but is not endorsed or
+        certified by TMDB. Where-to-watch data is provided by JustWatch.</p>
+    </div>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/app.js"></script>
+</body>
+
+</html>

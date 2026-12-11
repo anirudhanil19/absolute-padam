@@ -1,0 +1,391 @@
+const API = "https://api.themoviedb.org/3";
+const IMG = "https://image.tmdb.org/t/p/";
+const KEY = CONFIG.TMDB_KEY;
+const isToken = KEY.length > 40;
+
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
+const esc = (s = "") =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const LANGUAGES = {
+  all: { label: "All Languages", short: "Global" },
+  en: { label: "English", short: "EN" },
+  ml: { label: "Malayalam", short: "ML" },
+  hi: { label: "Hindi", short: "HI" },
+  ta: { label: "Tamil", short: "TA" }
+};
+
+const ROW_ICONS = {
+  trending: '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  popular: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  "coming-soon": '<rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01"/>',
+  "top10-movies": '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>',
+  "top10-tv": '<rect x="2" y="7" width="20" height="15" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>',
+  "more-like": '<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3V9z"/>',
+  action: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  thriller: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  comedy: '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2.5 4 2.5 4-2.5 4-2.5"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/>',
+  drama: '<path d="M4 5c0-1.1.9-2 2-2h12a2 2 0 0 1 2 2v6a8 8 0 0 1-16 0V5Z"/><path d="M9 9h.01M15 9h.01M9.5 14a3.5 3.5 0 0 1 5 0"/>',
+  scifi: '<circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(45 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-45 12 12)"/>',
+  romance: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+  horror: '<path d="M9 10h.01M15 10h.01M12 2a8 8 0 0 0-8 8v11l3-2 2.5 2 2.5-2 2.5 2 2.5-2 3 2V10a8 8 0 0 0-8-8Z"/>',
+  family: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  animation: '<path d="m12 3-1.91 5.81a2 2 0 0 1-1.28 1.28L3 12l5.81 1.91a2 2 0 0 1 1.28 1.28L12 21l1.91-5.81a2 2 0 0 1 1.28-1.28L21 12l-5.81-1.91a2 2 0 0 1-1.28-1.28L12 3Z"/>',
+  documentary: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>'
+};
+
+function getRowIcon(id) {
+  const paths = ROW_ICONS[id] || '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3V9z"/>';
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+
+const langDisplay = typeof Intl !== "undefined" && Intl.DisplayNames
+  ? new Intl.DisplayNames(["en"], { type: "language" })
+  : null;
+
+function getLanguageName(code) {
+  if (!code) return "";
+  if (LANGUAGES[code]) return LANGUAGES[code].label;
+  try {
+    return langDisplay ? langDisplay.of(code) : code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
+}
+
+const apiCache = new Map();
+const reducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+async function tmdb(path, params = {}) {
+  const isImages = path.endsWith("/images");
+  const all = isImages
+    ? { ...params }
+    : { language: CONFIG.LANG, region: CONFIG.REGION, ...params };
+  const entries = Object.entries(all).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  entries.sort(([a], [b]) => a.localeCompare(b));
+
+  const url = new URL(API + path);
+  for (const [k, v] of entries) url.searchParams.set(k, v);
+  const cacheKey = url.toString();
+  if (apiCache.has(cacheKey)) return apiCache.get(cacheKey);
+
+  if (!isToken) url.searchParams.set("api_key", KEY);
+  const res = await fetch(url, isToken ? { headers: { Authorization: "Bearer " + KEY } } : {});
+  if (!res.ok) throw new Error("TMDB " + res.status);
+  const data = await res.json();
+  apiCache.set(cacheKey, data);
+  return data;
+}
+
+const normalize = (item, fallbackType) => {
+  const type = item.media_type === "tv" || item.media_type === "movie" ? item.media_type : fallbackType;
+  const date = item.release_date || item.first_air_date || "";
+  return {
+    ...item,
+    _type: type,
+    _title: item.title || item.name || "Untitled",
+    _releaseDate: date,
+    _year: date.slice(0, 4)
+  };
+};
+
+function formatReleaseDate(dateStr) {
+  if (!dateStr) return "";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC"
+  }).format(dt);
+}
+
+function formatRuntime(mins) {
+  if (!mins || !Number.isFinite(mins)) return "";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+function interleave(lists, limit = 20) {
+  const seen = new Set();
+  const out = [];
+  const maxLen = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < maxLen && out.length < limit; i++) {
+    for (const list of lists) {
+      const item = list[i];
+      if (!item || !item.poster_path) continue;
+      const uid = `${item._type}-${item.id}`;
+      if (seen.has(uid)) continue;
+      seen.add(uid);
+      out.push(item);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+function isoDaysAgo(days) {
+  const d = new Date(Date.now() - days * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+function getWatchUrl(id, type = "movie", options = {}) {
+  const params = new URLSearchParams();
+  params.set("type", type === "tv" ? "tv" : "movie");
+  params.set("id", String(id));
+  if (type === "tv" && options.season) params.set("season", String(options.season));
+  if (type === "tv" && options.episode) params.set("episode", String(options.episode));
+  if (options.trailer) params.set("trailer", "1");
+  return `watch.html?${params.toString()}`;
+}
+
+function pickBestLogo(logos, item = {}, prefLang = "en") {
+  if (!Array.isArray(logos) || !logos.length) return "";
+  const pref = prefLang && prefLang !== "all" ? prefLang : "en";
+  const allowed = new Set([pref, "en", item.original_language, null].filter((x) => x !== undefined));
+  const langScore = (iso) => {
+    const code = iso ? String(iso).toLowerCase().split("-")[0] : null;
+    if (code === pref) return 4;
+    if (code === "en") return 3;
+    if (code === item.original_language) return 2;
+    if (code === null) return 1;
+    return 0;
+  };
+  const ranked = logos
+    .filter((l) => {
+      if (!l || !l.file_path) return false;
+      const code = l.iso_639_1 ? String(l.iso_639_1).toLowerCase().split("-")[0] : null;
+      return allowed.has(code);
+    })
+    .slice()
+    .sort((a, b) => {
+      const ls = langScore(b.iso_639_1) - langScore(a.iso_639_1);
+      if (ls !== 0) return ls;
+      const wideA = (a.aspect_ratio || 1) >= 1.25 ? 1 : 0;
+      const wideB = (b.aspect_ratio || 1) >= 1.25 ? 1 : 0;
+      if (wideB !== wideA) return wideB - wideA;
+      const pngA = /\.svg$/i.test(a.file_path) ? 0 : 1;
+      const pngB = /\.svg$/i.test(b.file_path) ? 0 : 1;
+      if (pngB !== pngA) return pngB - pngA;
+      return (b.vote_average || 0) - (a.vote_average || 0) || (b.width || 0) - (a.width || 0);
+    });
+  return ranked[0]?.file_path || "";
+}
+
+function getLogoSrc(logoPath) {
+  if (!logoPath) return "";
+  return /\.svg$/i.test(logoPath) ? `${IMG}original${logoPath}` : `${IMG}w500${logoPath}`;
+}
+
+function buildCard(item, options = {}) {
+  if (!item.poster_path) return "";
+  const rank = options.rank || 0;
+  const showTypeBadge = Boolean(options.showTypeBadge && !options.hideTypeBadge);
+  const typeLabel = item._type === "tv" ? "TV" : "Movie";
+  const rating = item.vote_average
+    ? `<span class="rate"><span class="rate-star" aria-hidden="true">★</span> ${item.vote_average.toFixed(1)}</span>`
+    : "";
+
+  const today = isoDaysAgo(0);
+  const showRelease = Boolean(options.showReleaseDate || (item._releaseDate && item._releaseDate > today));
+  const formattedDate = showRelease ? formatReleaseDate(item._releaseDate) : "";
+  const releaseBadge = formattedDate
+    ? `<div class="poster-date"><span class="poster-date-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"></rect><path d="M16 2v4M8 2v4M3 10h18"></path></svg><span>${esc(formattedDate)}</span></span></div>`
+    : "";
+
+  const subParts = formattedDate
+    ? [showTypeBadge ? typeLabel : "Coming Soon"].filter(Boolean)
+    : [item._year, showTypeBadge ? typeLabel : ""].filter(Boolean);
+
+  const rankClass = rank ? `is-ranked${rank >= 10 ? " is-rank-10" : ""}` : "";
+  const rankMarkup = rank ? `<span class="rank-num" aria-hidden="true">${rank}</span>` : "";
+  const watchHref = esc(getWatchUrl(item.id, item._type));
+  const trailerControl = options.trailerAsLink
+    ? `<a class="card-action secondary" href="${esc(getWatchUrl(item.id, item._type, { trailer: true }))}" data-action="trailer" data-id="${item.id}" data-type="${item._type}">Watch Trailer</a>`
+    : `<button type="button" class="card-action secondary" data-action="trailer" data-id="${item.id}" data-type="${item._type}">Watch Trailer</button>`;
+
+  return `
+    <div class="card ${formattedDate ? "has-release-date" : ""} ${rankClass}" data-id="${item.id}" data-type="${item._type}" tabindex="0" role="button" aria-label="${esc(rank ? `#${rank} ${item._title}` : item._title)}">
+      <div class="card-frame">
+        ${rankMarkup}
+        <div class="card-media">
+          <div class="card-poster">
+            <img loading="lazy" decoding="async" src="${IMG}w342${item.poster_path}" alt="${esc(item._title)}">
+            ${rating}
+            ${releaseBadge}
+            <div class="card-overlay">
+              <a class="card-action primary" href="${watchHref}" data-action="watch" data-id="${item.id}" data-type="${item._type}">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                Watch Now
+              </a>
+              ${trailerControl}
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="t">${esc(item._title)}</span>
+      ${subParts.length ? `<span class="sub">${esc(subParts.join(" · "))}</span>` : ""}
+    </div>`;
+}
+
+function updateRowArrows(scroller) {
+  const track = scroller.closest(".row-track");
+  if (!track) return;
+  const prev = track.querySelector(".row-arrow.prev");
+  const next = track.querySelector(".row-arrow.next");
+  const atStart = scroller.scrollLeft <= 6;
+  const atEnd = scroller.scrollLeft + scroller.clientWidth >= scroller.scrollWidth - 6;
+  if (prev) prev.classList.toggle("is-disabled", atStart);
+  if (next) next.classList.toggle("is-disabled", atEnd);
+}
+
+function setupRowScrollers(root = document) {
+  $$(".scroller", root).forEach((scroller) => {
+    updateRowArrows(scroller);
+    if (!scroller.dataset.scrollBound) {
+      scroller.addEventListener("scroll", () => updateRowArrows(scroller), { passive: true });
+      scroller.dataset.scrollBound = "1";
+    }
+  });
+}
+
+function bindRowArrowClicks(root = document) {
+  root.addEventListener("click", (e) => {
+    const rowScrollBtn = e.target.closest("[data-row-scroll]");
+    if (!rowScrollBtn) return;
+    const scroller = rowScrollBtn.closest(".row-track")?.querySelector(".scroller");
+    if (!scroller) return;
+    const dir = Number(rowScrollBtn.dataset.rowScroll);
+    scroller.scrollBy({
+      left: dir * Math.max(300, scroller.clientWidth * 0.78),
+      behavior: reducedMotion() ? "auto" : "smooth"
+    });
+  });
+}
+
+function bindNavbarScroll() {
+  const navbar = $("#navbar");
+  if (!navbar) return;
+  let isScrolled = false;
+  window.addEventListener("scroll", () => {
+    const nextScrolled = window.scrollY > 18;
+    if (nextScrolled !== isScrolled) {
+      isScrolled = nextScrolled;
+      navbar.classList.toggle("scrolled", isScrolled);
+    }
+  }, { passive: true });
+}
+
+function moveTabIndicator(tabBtn, immediate = false) {
+  const indicator = $("#tabIndicator");
+  if (!tabBtn || !indicator) return;
+  if (immediate) indicator.style.transition = "none";
+  indicator.style.width = `${tabBtn.offsetWidth}px`;
+  indicator.style.transform = `translateX(${tabBtn.offsetLeft}px)`;
+  if (immediate) {
+    void indicator.offsetWidth;
+    indicator.style.transition = "";
+  }
+}
+
+/* NextStream Resolution & Shared Player Utilities */
+function getNextStreamServers() {
+  const ns = CONFIG.NEXTSTREAM || {};
+  if (Array.isArray(ns.SOURCES) && ns.SOURCES.length) return ns.SOURCES;
+  if (ns.API_BASE || ns.MOVIE_URL || ns.TV_URL) {
+    return [{ name: "Player", apiBase: ns.API_BASE, apiKey: ns.API_KEY, movie: ns.MOVIE_URL, tv: ns.TV_URL }];
+  }
+  return [{ name: "Player Primary" }, { name: "Player Backup" }];
+}
+
+function fillStreamTemplate(tpl, params) {
+  return String(tpl || "")
+    .replace(/\{id\}/g, encodeURIComponent(params.id))
+    .replace(/\{type\}/g, encodeURIComponent(params.type))
+    .replace(/\{season\}/g, encodeURIComponent(params.season))
+    .replace(/\{episode\}/g, encodeURIComponent(params.episode))
+    .replace(/\{apikey\}/gi, encodeURIComponent(params.apiKey || ""));
+}
+
+function detectStreamMode(url) {
+  if (!url) return "pending";
+  const clean = url.split("?")[0].toLowerCase();
+  return /\.(mp4|webm|ogg|m3u8)$/.test(clean) ? "video" : "iframe";
+}
+
+async function resolveNextStream({ id, type, season, episode, serverIndex }) {
+  const servers = getNextStreamServers();
+  const server = servers[serverIndex] || servers[0] || {};
+  const ns = CONFIG.NEXTSTREAM || {};
+  const apiBase = server.apiBase || ns.API_BASE;
+  const apiKey = server.apiKey || ns.API_KEY;
+
+  if (typeof ns.resolve === "function") {
+    const custom = await ns.resolve({ id, type, season, episode, serverIndex, server });
+    if (custom && custom.url) {
+      return {
+        url: custom.url,
+        mode: custom.mode || detectStreamMode(custom.url),
+        subtitles: custom.subtitles || []
+      };
+    }
+  }
+
+  if (apiBase) {
+    const path = type === "tv" ? `/tv/${id}/${season}/${episode}` : `/movie/${id}`;
+    const res = await fetch(apiBase.replace(/\/$/, "") + path, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
+    });
+    if (!res.ok) throw new Error("NextStream " + res.status);
+    const data = await res.json();
+    const url = data.streamUrl || data.url || data.embedUrl || data.src || "";
+    return {
+      url,
+      mode: detectStreamMode(url),
+      subtitles: Array.isArray(data.subtitles) ? data.subtitles : []
+    };
+  }
+
+  const tpl = type === "tv" ? (server.tv || ns.TV_URL) : (server.movie || ns.MOVIE_URL);
+  if (tpl) {
+    const url = fillStreamTemplate(tpl, { id, type, season, episode, apiKey });
+    return { url, mode: detectStreamMode(url), subtitles: [] };
+  }
+
+  return { url: "", mode: "pending", subtitles: [] };
+}
+
+function formatClock(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "00:00";
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(r).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function getFullscreenElement() {
+  return (
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.mozFullScreenElement ||
+    document.msFullscreenElement ||
+    null
+  );
+}
+
+function exitAnyFullscreen(cssHost) {
+  cssHost?.classList.remove("is-css-fullscreen");
+  document.body.classList.remove("lock-fs");
+  if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else if (document.webkitExitFullscreen && document.webkitFullscreenElement) document.webkitExitFullscreen();
+  else if (document.mozCancelFullScreen && document.mozFullScreenElement) document.mozCancelFullScreen();
+  else if (document.msExitFullscreen && document.msFullscreenElement) document.msExitFullscreen();
+}

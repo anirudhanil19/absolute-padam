@@ -13,7 +13,7 @@ const CONFIG = {
     TV_URL: "https://api.codespecters.com/embed/tv/{id}/{season}/{episode}?apikey={apikey}",
     SOURCES: [
       {
-        name: "NexStream",
+        name: "Player",
         movie: "https://api.codespecters.com/embed/movie/{id}?apikey={apikey}",
         tv: "https://api.codespecters.com/embed/tv/{id}/{season}/{episode}?apikey={apikey}"
       }

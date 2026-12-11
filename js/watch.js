@@ -1,0 +1,1062 @@
+const watchState = {
+  id: null,
+  type: "movie",
+  details: null,
+  logoPath: "",
+  title: "",
+  year: "",
+  backdrop: "",
+  videos: [],
+  trailerKey: "",
+  activeTrailerKey: "",
+  mode: "stream", // "stream" | "trailer"
+  season: 1,
+  episode: 1,
+  episodeName: "",
+  serverIndex: 0,
+  seasons: [],
+  episodes: [],
+  stream: null,
+  isPlaying: false,
+  isMuted: false,
+  volume: 1,
+  speed: 1,
+  theater: false,
+  lightsOff: false,
+  ccEnabled: false,
+  seq: 0
+};
+
+const VOTE_STORAGE_KEY = "ap_watch_votes_v1";
+
+function getVoteMap() {
+  try {
+    return JSON.parse(localStorage.getItem(VOTE_STORAGE_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function getTitleVote() {
+  if (!watchState.id) return null;
+  return getVoteMap()[`${watchState.type}:${watchState.id}`] || null;
+}
+
+function toggleTitleVote(kind) {
+  if (!watchState.id) return;
+  const key = `${watchState.type}:${watchState.id}`;
+  const map = getVoteMap();
+  if (map[key] === kind) delete map[key];
+  else map[key] = kind;
+  try {
+    localStorage.setItem(VOTE_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+  syncActionBarUi();
+}
+
+function setLightsOff(enabled) {
+  watchState.lightsOff = Boolean(enabled);
+  document.body.classList.toggle("is-lights-off", watchState.lightsOff);
+  const btn = $("#lightsOffBtn");
+  if (btn) {
+    btn.classList.toggle("is-active", watchState.lightsOff);
+    btn.setAttribute("aria-pressed", String(watchState.lightsOff));
+    const lbl = btn.querySelector("[data-lights-label]");
+    if (lbl) lbl.textContent = watchState.lightsOff ? "Lights On" : "Lights Off";
+  }
+}
+
+function toggleTheaterMode() {
+  watchState.theater = !watchState.theater;
+  $("#ctrlTheater")?.classList.toggle("is-active", watchState.theater);
+  $("#barTheaterBtn")?.classList.toggle("is-active", watchState.theater);
+  $("#barTheaterBtn")?.setAttribute("aria-pressed", String(watchState.theater));
+  $("#watchShell")?.classList.toggle("is-theater", watchState.theater);
+}
+
+function syncActionBarUi() {
+  const vote = getTitleVote();
+  const likeBtn = $("#likeBtn");
+  const dislikeBtn = $("#dislikeBtn");
+  if (likeBtn) {
+    likeBtn.classList.toggle("is-liked", vote === "like");
+    likeBtn.setAttribute("aria-pressed", String(vote === "like"));
+  }
+  if (dislikeBtn) {
+    dislikeBtn.classList.toggle("is-disliked", vote === "dislike");
+    dislikeBtn.setAttribute("aria-pressed", String(vote === "dislike"));
+  }
+  setLightsOff(watchState.lightsOff);
+}
+
+function syncUrlState() {
+  const url = new URL(window.location.href);
+  url.searchParams.set("type", watchState.type);
+  url.searchParams.set("id", String(watchState.id));
+  if (watchState.type === "tv") {
+    url.searchParams.set("season", String(watchState.season));
+    url.searchParams.set("episode", String(watchState.episode));
+  } else {
+    url.searchParams.delete("season");
+    url.searchParams.delete("episode");
+  }
+  if (watchState.mode === "trailer") url.searchParams.set("trailer", "1");
+  else url.searchParams.delete("trailer");
+  history.replaceState(null, "", url.toString());
+}
+
+function getCertification(d, type) {
+  const region = CONFIG.REGION || "US";
+  if (type === "movie") {
+    const entries = d.release_dates?.results || [];
+    const pick = (code) =>
+      entries
+        .find((r) => r.iso_3166_1 === code)
+        ?.release_dates?.find((x) => x.certification)?.certification;
+    return pick(region) || pick("US") || entries.flatMap((r) => r.release_dates || []).find((x) => x.certification)?.certification || "";
+  }
+  const ratings = d.content_ratings?.results || [];
+  const pick = (code) => ratings.find((r) => r.iso_3166_1 === code)?.rating;
+  return pick(region) || pick("US") || ratings[0]?.rating || "";
+}
+
+function formatVotes(n) {
+  if (!n) return "";
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K`;
+  return String(n);
+}
+
+function goBackBrowse() {
+  try {
+    if (document.referrer) {
+      const ref = new URL(document.referrer);
+      if (ref.origin === window.location.origin && !ref.pathname.endsWith("/watch.html")) {
+        history.back();
+        return;
+      }
+    }
+  } catch {}
+  window.location.href = watchState.type === "tv" ? "./?tab=tv" : "./";
+}
+
+const FS_ENTER_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+const FS_EXIT_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>';
+
+function syncWatchFsUi() {
+  const shell = $("#watchShell");
+  const active = Boolean(getFullscreenElement() || shell?.classList.contains("is-css-fullscreen"));
+  const fsBtn = $("#ctrlFs");
+  const barFsBtn = $("#barFsBtn");
+  if (fsBtn) {
+    fsBtn.classList.toggle("is-active", active);
+    fsBtn.textContent = active ? "Exit" : "Full";
+  }
+  if (barFsBtn) {
+    barFsBtn.classList.toggle("is-active", active);
+    barFsBtn.innerHTML = active ? FS_EXIT_ICON : FS_ENTER_ICON;
+    barFsBtn.setAttribute("aria-label", active ? "Exit fullscreen (F)" : "Fullscreen (F)");
+    barFsBtn.setAttribute("title", active ? "Exit fullscreen (F)" : "Fullscreen (F)");
+  }
+}
+
+function toggleWatchFullscreen() {
+  const shell = $("#watchShell");
+  const stage = $("#playerStage");
+  const video = $("#playerVideo");
+  if (!stage) return;
+
+  if (getFullscreenElement() || shell?.classList.contains("is-css-fullscreen")) {
+    exitAnyFullscreen(shell);
+    syncWatchFsUi();
+    return;
+  }
+
+  const enterFallbackFullscreen = () => {
+    if (typeof video?.webkitEnterFullscreen === "function") {
+      video.webkitEnterFullscreen();
+      return;
+    }
+    shell?.classList.add("is-css-fullscreen");
+    document.body.classList.add("lock-fs");
+    syncWatchFsUi();
+  };
+
+  const reqFs =
+    stage.requestFullscreen ||
+    stage.webkitRequestFullscreen ||
+    stage.mozRequestFullScreen ||
+    stage.msRequestFullscreen;
+
+  if (reqFs) {
+    try {
+      const res = reqFs.call(stage);
+      if (res && typeof res.catch === "function") {
+        res.catch(enterFallbackFullscreen);
+      }
+    } catch {
+      enterFallbackFullscreen();
+    }
+    return;
+  }
+
+  enterFallbackFullscreen();
+}
+
+function wireWatchControls() {
+  const video = $("#playerVideo");
+  const seek = $("#playerSeek");
+  const vol = $("#playerVol");
+  const timeEl = $("#playerTime");
+  const playBtn = $("#ctrlPlay");
+  const centerPlay = $("#playerCenterPlay");
+
+  const updatePlayIcons = (playing) => {
+    watchState.isPlaying = playing;
+    const icon = playing ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+    if (playBtn) playBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${icon}</svg>`;
+    if (centerPlay) centerPlay.innerHTML = `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${icon}</svg>`;
+  };
+
+  const togglePlay = () => {
+    if (video) {
+      if (video.paused) video.play().catch(() => {});
+      else video.pause();
+    } else {
+      updatePlayIcons(!watchState.isPlaying);
+    }
+  };
+
+  if (playBtn) playBtn.addEventListener("click", togglePlay);
+  if (centerPlay) centerPlay.addEventListener("click", togglePlay);
+
+  $("#ctrlBack10")?.addEventListener("click", () => {
+    if (video) video.currentTime = Math.max(0, video.currentTime - 10);
+  });
+  $("#ctrlFwd10")?.addEventListener("click", () => {
+    if (video) video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+  });
+
+  $("#ctrlMute")?.addEventListener("click", () => {
+    watchState.isMuted = !watchState.isMuted;
+    if (video) video.muted = watchState.isMuted;
+    $("#ctrlMute").textContent = watchState.isMuted || watchState.volume === 0 ? "Muted" : "Vol";
+    if (vol) {
+      const displayVol = watchState.isMuted ? 0 : watchState.volume;
+      vol.value = String(displayVol);
+      vol.style.setProperty("--pct", `${displayVol * 100}%`);
+    }
+  });
+
+  vol?.addEventListener("input", (e) => {
+    const val = Number(e.target.value);
+    watchState.volume = val;
+    watchState.isMuted = val === 0;
+    if (video) {
+      video.volume = val;
+      video.muted = val === 0;
+    }
+    vol.style.setProperty("--pct", `${val * 100}%`);
+    const muteBtn = $("#ctrlMute");
+    if (muteBtn) muteBtn.textContent = watchState.isMuted ? "Muted" : "Vol";
+  });
+
+  $("#ctrlSpeed")?.addEventListener("click", () => {
+    const speeds = [0.75, 1, 1.25, 1.5, 2];
+    const next = speeds[(speeds.indexOf(watchState.speed) + 1) % speeds.length];
+    watchState.speed = next;
+    if (video) video.playbackRate = next;
+    $("#ctrlSpeed").textContent = `${next}x`;
+  });
+
+  const renderSubtitles = () => {
+    const box = $("#playerSubtitles");
+    if (!box || !video) return;
+    if (!watchState.ccEnabled) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    const activeLines = [];
+    for (const track of video.textTracks || []) {
+      if (track.mode === "disabled") continue;
+      for (const cue of track.activeCues || []) {
+        if (cue.text) activeLines.push(...String(cue.text).split(/\r?\n/));
+      }
+    }
+    if (!activeLines.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = activeLines.map((line) => `<span class="player-subtitle-line">${esc(line)}</span>`).join("");
+  };
+
+  const syncTextTracks = () => {
+    if (!video || !video.textTracks) return;
+    for (const track of video.textTracks) {
+      track.mode = watchState.ccEnabled ? "hidden" : "disabled";
+    }
+    renderSubtitles();
+  };
+
+  $("#ctrlCC")?.addEventListener("click", () => {
+    watchState.ccEnabled = !watchState.ccEnabled;
+    $("#ctrlCC").classList.toggle("is-active", watchState.ccEnabled);
+    syncTextTracks();
+  });
+
+  $("#ctrlTheater")?.addEventListener("click", toggleTheaterMode);
+  $("#barTheaterBtn")?.addEventListener("click", toggleTheaterMode);
+  $("#lightsOffBtn")?.addEventListener("click", () => setLightsOff(!watchState.lightsOff));
+  $("#likeBtn")?.addEventListener("click", () => toggleTitleVote("like"));
+  $("#dislikeBtn")?.addEventListener("click", () => toggleTitleVote("dislike"));
+
+  if (!wireWatchControls._fsListenersBound) {
+    document.addEventListener("fullscreenchange", syncWatchFsUi);
+    document.addEventListener("webkitfullscreenchange", syncWatchFsUi);
+    wireWatchControls._fsListenersBound = true;
+  }
+  syncWatchFsUi();
+  syncActionBarUi();
+
+  $("#ctrlFs")?.addEventListener("click", toggleWatchFullscreen);
+  $("#barFsBtn")?.addEventListener("click", toggleWatchFullscreen);
+
+  if (video) {
+    video.volume = watchState.volume;
+    video.muted = watchState.isMuted;
+    video.playbackRate = watchState.speed;
+
+    for (const track of video.textTracks || []) {
+      track.addEventListener("cuechange", renderSubtitles);
+    }
+    video.textTracks?.addEventListener?.("addtrack", (ev) => {
+      if (!ev.track) return;
+      ev.track.mode = watchState.ccEnabled ? "hidden" : "disabled";
+      ev.track.addEventListener("cuechange", renderSubtitles);
+    });
+    syncTextTracks();
+
+    video.addEventListener("play", () => updatePlayIcons(true));
+    video.addEventListener("pause", () => updatePlayIcons(false));
+    video.addEventListener("timeupdate", () => {
+      if (!video.duration || !seek) return;
+      const pct = (video.currentTime / video.duration) * 100;
+      seek.value = String(pct);
+      seek.style.setProperty("--pct", `${pct}%`);
+      if (timeEl) timeEl.textContent = `${formatClock(video.currentTime)} / ${formatClock(video.duration)}`;
+    });
+
+    seek?.addEventListener("input", (e) => {
+      const pct = Number(e.target.value);
+      seek.style.setProperty("--pct", `${pct}%`);
+      if (video.duration) video.currentTime = (pct / 100) * video.duration;
+    });
+  } else if (seek) {
+    seek.addEventListener("input", (e) => {
+      seek.style.setProperty("--pct", `${Number(e.target.value)}%`);
+    });
+  }
+}
+
+function getAdjacentEpisodes() {
+  const list = watchState.episodes || [];
+  const idx = list.findIndex((ep) => ep.episode_number === watchState.episode);
+  return {
+    prev: idx > 0 ? list[idx - 1] : null,
+    next: idx >= 0 && idx < list.length - 1 ? list[idx + 1] : null
+  };
+}
+
+function renderWatchPlayer() {
+  const host = $("#watchPlayerArea");
+  const servers = getNextStreamServers();
+  const stream = watchState.stream || { url: "", mode: "pending", subtitles: [] };
+  const isSeries = watchState.type === "tv";
+  const inTrailer = watchState.mode === "trailer" && Boolean(watchState.activeTrailerKey || watchState.trailerKey);
+  const activeTrailerKey = watchState.activeTrailerKey || watchState.trailerKey;
+
+  const subTitle = inTrailer
+    ? `${isSeries ? "TV Series" : "Movie"} · Official Trailer`
+    : isSeries
+      ? `TV Series · S${watchState.season} E${watchState.episode}${watchState.episodeName ? ` — ${watchState.episodeName}` : ""}`
+      : `Movie${watchState.year ? ` · ${watchState.year}` : ""}`;
+
+  const serverPills = servers
+    .map(
+      (srv, idx) =>
+        `<button type="button" class="player-server-pill ${!inTrailer && idx === watchState.serverIndex ? "is-active" : ""}" data-player-server="${idx}">${esc(srv.name || `Server ${idx + 1}`)}</button>`
+    )
+    .join("");
+
+  const backdropImg = watchState.backdrop
+    ? `<img class="player-backdrop" src="${IMG}w1280${watchState.backdrop}" alt="">`
+    : "";
+
+  let stageMedia = "";
+  let stageClass = "";
+  const isIframeLike = inTrailer || stream.mode === "iframe";
+
+  if (inTrailer) {
+    stageClass = "has-iframe";
+    stageMedia = `<iframe class="player-iframe" src="https://www.youtube-nocookie.com/embed/${esc(activeTrailerKey)}?autoplay=1&rel=0" title="${esc(watchState.title)} — Trailer" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+  } else if (stream.mode === "iframe") {
+    stageClass = "has-iframe";
+    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)}" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+  } else if (stream.mode === "video") {
+    stageClass = "has-video";
+    const tracks = (stream.subtitles || [])
+      .map(
+        (t, idx) =>
+          `<track kind="subtitles" label="${esc(t.label || `Sub ${idx + 1}`)}" srclang="${esc(t.lang || "en")}" src="${esc(t.src)}" ${idx === 0 && watchState.ccEnabled ? "default" : ""}>`
+      )
+      .join("");
+    const corsAttr = stream.subtitles?.length ? ' crossorigin="anonymous"' : "";
+    stageMedia = `
+      <video id="playerVideo" class="player-video" src="${esc(stream.url)}"${corsAttr} playsinline autoplay>${tracks}</video>
+      <div class="player-subtitles" id="playerSubtitles" aria-live="polite" hidden></div>`;
+  } else {
+    const activeServerName = servers[watchState.serverIndex]?.name || "Player";
+    stageMedia = `
+      ${backdropImg}
+      <div class="player-center">
+        <span class="player-status-badge"><span class="player-status-dot"></span>${esc(activeServerName)} · Source Pending</span>
+        <button type="button" class="player-big-play" id="playerCenterPlay" aria-label="${watchState.isPlaying ? "Pause" : "Play"}">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            ${watchState.isPlaying ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>'}
+          </svg>
+        </button>
+        <h3>${esc(watchState.title)}</h3>
+        <p>Connect or switch stream source in <code>js/config.js</code>.</p>
+        ${watchState.trailerKey ? `
+          <div class="player-center-actions">
+            <button type="button" class="btn-ghost" data-watch-trailer-toggle>Watch Trailer Instead</button>
+          </div>` : ""}
+      </div>`;
+  }
+
+  const controlsHtml = isIframeLike
+    ? ""
+    : `
+      <div class="player-controls" id="playerControls">
+        <div class="player-seek-row">
+          <input type="range" id="playerSeek" class="player-range" min="0" max="100" value="0" aria-label="Seek timeline" style="--pct:0%">
+        </div>
+        <div class="player-ctrl-row">
+          <div class="player-ctrl-left">
+            <button type="button" class="ctrl-btn" id="ctrlPlay" aria-label="Play or pause">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                ${watchState.isPlaying ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>'}
+              </svg>
+            </button>
+            <button type="button" class="ctrl-btn" id="ctrlBack10" aria-label="Rewind 10 seconds">-10s</button>
+            <button type="button" class="ctrl-btn" id="ctrlFwd10" aria-label="Forward 10 seconds">+10s</button>
+            <div class="player-vol-wrap">
+              <button type="button" class="ctrl-btn" id="ctrlMute" aria-label="Mute or unmute">
+                ${watchState.isMuted || watchState.volume === 0 ? "Muted" : "Vol"}
+              </button>
+              <input type="range" id="playerVol" class="player-range player-vol" min="0" max="1" step="0.05" value="${watchState.isMuted ? 0 : watchState.volume}" aria-label="Volume" style="--pct:${(watchState.isMuted ? 0 : watchState.volume) * 100}%">
+            </div>
+            <span class="player-time" id="playerTime">00:00 / --:--</span>
+          </div>
+          <div class="player-ctrl-right">
+            <button type="button" class="ctrl-btn player-speed-btn" id="ctrlSpeed" aria-label="Playback speed">${watchState.speed}x</button>
+            <button type="button" class="ctrl-btn ${watchState.ccEnabled ? "is-active" : ""}" id="ctrlCC" aria-label="Subtitles">CC</button>
+            <button type="button" class="ctrl-btn ${watchState.theater ? "is-active" : ""}" id="ctrlTheater" aria-label="Theater mode">Wide</button>
+            <button type="button" class="ctrl-btn" id="ctrlFs" aria-label="Fullscreen">Full</button>
+          </div>
+        </div>
+      </div>`;
+
+  const { prev, next } = isSeries ? getAdjacentEpisodes() : { prev: null, next: null };
+  const epNavButtons = isSeries && watchState.episodes.length
+    ? `
+      <div class="ep-nav-group">
+        <button type="button" class="player-server-pill" ${prev ? `data-player-episode="${prev.episode_number}"` : "disabled"}>Prev Ep</button>
+        <button type="button" class="player-server-pill" ${next ? `data-player-episode="${next.episode_number}"` : "disabled"}>Next Ep</button>
+      </div>`
+    : "";
+
+  const episodesHtml = isSeries && watchState.seasons.length
+    ? `
+      <section class="player-episodes" aria-label="Episodes">
+        <div class="player-ep-head">
+          <div class="player-ep-title-wrap">
+            <h3>Seasons &amp; Episodes</h3>
+            ${epNavButtons}
+          </div>
+          <div class="season-pills">
+            ${watchState.seasons
+              .map(
+                (s) =>
+                  `<button type="button" class="season-pill ${s.season_number === watchState.season ? "is-active" : ""}" data-player-season="${s.season_number}">Season ${s.season_number}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <div class="ep-grid">
+          ${watchState.episodes.length
+            ? watchState.episodes
+                .map((ep) => {
+                  const thumb = ep.still_path
+                    ? `<img loading="lazy" decoding="async" src="${IMG}w300${ep.still_path}" alt="${esc(ep.name || `Episode ${ep.episode_number}`)}">`
+                    : watchState.backdrop
+                      ? `<img loading="lazy" decoding="async" src="${IMG}w300${watchState.backdrop}" alt="">`
+                      : "";
+                  const playing = ep.episode_number === watchState.episode && !inTrailer;
+                  return `
+                    <button type="button" class="ep-card ${playing ? "is-playing" : ""}" data-player-episode="${ep.episode_number}">
+                      <div class="ep-thumb">
+                        ${thumb}
+                        <span class="ep-num">E${ep.episode_number}</span>
+                      </div>
+                      <span class="ep-title">${esc(ep.name || `Episode ${ep.episode_number}`)}</span>
+                      <span class="ep-meta">${ep.runtime ? `${ep.runtime} min` : ep.air_date || "Episode"}</span>
+                    </button>`;
+                })
+                .join("")
+            : `<p class="note">Loading episodes…</p>`}
+        </div>
+      </section>`
+    : "";
+
+  const trailerBtnMarkup = watchState.trailerKey
+    ? `<button type="button" class="player-server-pill ${inTrailer ? "is-active" : ""}" data-watch-trailer-toggle>${inTrailer ? "Back to Stream" : "Watch Trailer"}</button>`
+    : "";
+
+  $("#watchShell")?.classList.toggle("is-theater", watchState.theater);
+
+  host.innerHTML = `
+    <div class="player-topbar">
+      <div class="player-title-group">
+        <button type="button" class="player-back" id="watchBackBtn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+          Back
+        </button>
+        <div class="player-heading">
+          <h2 class="player-now-title">${esc(watchState.title || "Loading…")}</h2>
+          <p class="player-sub">${esc(subTitle)}</p>
+        </div>
+      </div>
+      <div class="player-top-actions">
+        ${serverPills}
+        ${trailerBtnMarkup}
+      </div>
+    </div>
+    <div class="player-stage ${stageClass}" id="playerStage">
+      ${stageMedia}
+      ${controlsHtml}
+    </div>
+    <div class="player-action-bar" id="playerActionBar" role="toolbar" aria-label="Player actions">
+      <div class="player-action-group">
+        <button type="button" class="player-action-btn" id="likeBtn" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>
+          <span>Like</span>
+        </button>
+        <button type="button" class="player-action-btn" id="dislikeBtn" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
+          <span>Dislike</span>
+        </button>
+      </div>
+      <div class="player-action-group is-right">
+        <button type="button" class="player-action-btn" id="lightsOffBtn" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
+          <span data-lights-label>Lights Off</span>
+        </button>
+        <button type="button" class="player-action-btn ${watchState.theater ? "is-active" : ""}" id="barTheaterBtn" aria-pressed="${watchState.theater ? "true" : "false"}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/></svg>
+          <span>Wide</span>
+        </button>
+        <button type="button" class="player-action-btn player-fs-pill" id="barFsBtn" data-player-fs aria-label="Fullscreen (F)" title="Fullscreen (F)">${FS_ENTER_ICON}</button>
+      </div>
+    </div>
+    ${episodesHtml}
+  `;
+
+  wireWatchControls();
+}
+
+function renderWatchDetails(d) {
+  const container = $("#watchDetails");
+  if (!container || !d) return;
+
+  const isSeries = watchState.type === "tv";
+  const title = d.title || d.name || "Untitled";
+  const origTitle = d.original_title || d.original_name || "";
+  const releaseRaw = d.release_date || d.first_air_date || "";
+  const formattedDate = releaseRaw ? formatReleaseDate(releaseRaw) : "";
+  const cert = getCertification(d, watchState.type);
+  const langName = getLanguageName(d.original_language);
+  const runtimeText = isSeries
+    ? [
+        d.number_of_seasons ? `${d.number_of_seasons} Season${d.number_of_seasons > 1 ? "s" : ""}` : "",
+        d.number_of_episodes ? `${d.number_of_episodes} Ep` : ""
+      ].filter(Boolean).join(" · ")
+    : formatRuntime(d.runtime);
+
+  const voteText = d.vote_average
+    ? `★ ${d.vote_average.toFixed(1)}${d.vote_count ? ` (${formatVotes(d.vote_count)})` : ""}`
+    : "";
+
+  const metaPills = [
+    voteText ? `<span class="meta-pill score">${esc(voteText)}</span>` : "",
+    `<span class="meta-pill">${isSeries ? "TV Series" : "Movie"}</span>`,
+    cert ? `<span class="meta-pill">${esc(cert)}</span>` : "",
+    formattedDate ? `<span class="meta-pill">${esc(formattedDate)}</span>` : "",
+    runtimeText ? `<span class="meta-pill">${esc(runtimeText)}</span>` : "",
+    langName ? `<span class="meta-pill">${esc(langName)}</span>` : ""
+  ].filter(Boolean).join("");
+
+  const logoMarkup = watchState.logoPath
+    ? `<h1 class="sr-only">${esc(title)}</h1><img class="watch-title-logo" src="${esc(getLogoSrc(watchState.logoPath))}" alt="${esc(title)}" onerror="this.style.display='none';this.previousElementSibling.classList.remove('sr-only')">`
+    : `<h1 class="watch-title-heading">${esc(title)}</h1>`;
+
+  const genresHtml = (d.genres || []).length
+    ? `<div class="watch-genres">${d.genres.map((g) => `<span class="watch-genre-chip">${esc(g.name)}</span>`).join("")}</div>`
+    : "";
+
+  const directors = (d.credits?.crew || [])
+    .filter((c) => c.job === "Director")
+    .slice(0, 2)
+    .map((c) => c.name);
+  const creators = (d.created_by || []).slice(0, 2).map((c) => c.name);
+  const directorText = (isSeries ? creators : directors).join(", ");
+  const studio = (isSeries ? d.networks : d.production_companies)?.[0]?.name || "";
+  const country = d.production_countries?.[0]?.name || "";
+
+  const facts = [
+    directorText ? { label: isSeries ? "Created By" : "Director", value: directorText } : null,
+    d.status ? { label: "Status", value: d.status } : null,
+    studio ? { label: isSeries ? "Network" : "Studio", value: studio } : null,
+    country ? { label: "Country", value: country } : null,
+    origTitle && origTitle !== title ? { label: "Original Title", value: origTitle } : null
+  ].filter(Boolean);
+
+  const factsHtml = facts.length
+    ? `<div class="watch-facts">${facts
+        .map((f) => `<div class="watch-fact"><span class="watch-fact-label">${esc(f.label)}</span><span class="watch-fact-value">${esc(f.value)}</span></div>`)
+        .join("")}</div>`
+    : "";
+
+  const cast = (d.credits?.cast || []).slice(0, 12);
+  const castHtml = cast.length
+    ? `
+      <div class="cast-section">
+        <h3>Top Cast</h3>
+        <div class="cast-list">
+          ${cast
+            .map((person) => {
+              const avatar = person.profile_path
+                ? `<img loading="lazy" decoding="async" src="${IMG}w185${person.profile_path}" alt="${esc(person.name)}">`
+                : `<span class="cast-fallback">${esc((person.name || "?")[0])}</span>`;
+              const charLine = person.character ? `<span class="cast-role">${esc(person.character)}</span>` : "";
+              return `<div class="cast-chip">${avatar}<div class="cast-meta"><span class="cast-name">${esc(person.name)}</span>${charLine}</div></div>`;
+            })
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  const videos = watchState.videos.slice(0, 6);
+  const videosHtml = videos.length
+    ? `
+      <div class="watch-videos">
+        <h3>Trailers &amp; Clips</h3>
+        <div class="watch-video-strip">
+          ${videos
+            .map((v) => {
+              const isPlaying = watchState.mode === "trailer" && (watchState.activeTrailerKey || watchState.trailerKey) === v.key;
+              return `
+                <button type="button" class="watch-video-card ${isPlaying ? "is-playing" : ""}" data-play-video="${esc(v.key)}">
+                  <div class="watch-video-thumb">
+                    <img loading="lazy" decoding="async" src="https://i.ytimg.com/vi/${esc(v.key)}/mqdefault.jpg" alt="${esc(v.name || v.type)}">
+                    <span class="watch-video-play" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                    </span>
+                  </div>
+                  <span class="watch-video-name">${esc(v.name || v.type)}</span>
+                  <span class="watch-video-type">${esc(v.type || "Video")}</span>
+                </button>`;
+            })
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
+  const wp = (d["watch/providers"]?.results || {})[CONFIG.REGION];
+  const logos = (label, list) =>
+    list && list.length
+      ? `<div class="prov"><span>${label}</span>${list
+          .map(
+            (p) =>
+              `<a href="${esc(wp.link)}" target="_blank" rel="noopener" title="${esc(p.provider_name)}"><img loading="lazy" src="${IMG}w92${p.logo_path}" alt="${esc(p.provider_name)}"></a>`
+          )
+          .join("")}</div>`
+      : "";
+  const providers = wp ? logos("Stream", wp.flatrate) + logos("Rent", wp.rent) + logos("Buy", wp.buy) : "";
+
+  const posterHtml = d.poster_path
+    ? `<img src="${IMG}w500${d.poster_path}" alt="${esc(title)}">`
+    : `<div class="watch-poster-fallback">${esc(title)}</div>`;
+
+  container.hidden = false;
+  container.innerHTML = `
+    <div class="watch-details-grid">
+      <aside class="watch-poster-col">
+        <div class="watch-poster-card">
+          ${posterHtml}
+        </div>
+        <div class="watch-sidebar-actions">
+          <button type="button" class="btn-ghost watch-share-btn" id="watchShareBtn">Copy Watch Link</button>
+        </div>
+      </aside>
+      <div class="watch-info-col">
+        ${logoMarkup}
+        ${d.tagline ? `<p class="tagline">${esc(d.tagline)}</p>` : ""}
+        <div class="meta">${metaPills}</div>
+        ${genresHtml}
+        <p class="ov">${esc(d.overview || "No description available yet.")}</p>
+        ${factsHtml}
+        ${castHtml}
+        ${videosHtml}
+        <div class="watch">
+          <h3>Where to watch</h3>
+          ${providers || `<p class="note">Not listed for your region (${esc(CONFIG.REGION)}) yet.</p>`}
+          ${wp ? `<p class="note">Availability data by JustWatch.</p>` : ""}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderRecommendations(d) {
+  const host = $("#watchRecs");
+  if (!host || !d) return;
+
+  const recs = (d.recommendations?.results || []).map((x) => normalize(x, watchState.type));
+  const sim = (d.similar?.results || []).map((x) => normalize(x, watchState.type));
+  const combined = interleave([recs, sim], 18);
+
+  if (!combined.length) {
+    host.hidden = true;
+    host.innerHTML = "";
+    return;
+  }
+
+  host.hidden = false;
+  host.innerHTML = `
+    <section class="row">
+      <div class="row-head">
+        <h2 class="row-title">
+          <span class="row-icon" aria-hidden="true">${getRowIcon("more-like")}</span>
+          <span class="row-bar" aria-hidden="true"></span>
+          <span>More Like This</span>
+        </h2>
+      </div>
+      <div class="row-track">
+        <button type="button" class="row-arrow prev is-disabled" data-row-scroll="-1" aria-label="Scroll left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div class="scroller">
+          ${combined.map((item) => buildCard(item, { showTypeBadge: true, trailerAsLink: true })).join("")}
+        </div>
+        <button type="button" class="row-arrow next" data-row-scroll="1" aria-label="Scroll right">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+    </section>
+  `;
+
+  setupRowScrollers(host);
+}
+
+async function refreshWatchStream() {
+  const seq = ++watchState.seq;
+  try {
+    const stream = await resolveNextStream({
+      id: watchState.id,
+      type: watchState.type,
+      season: watchState.season,
+      episode: watchState.episode,
+      serverIndex: watchState.serverIndex
+    });
+    if (seq !== watchState.seq) return;
+    watchState.stream = stream;
+    watchState.isPlaying = stream.mode !== "pending";
+    renderWatchPlayer();
+  } catch {
+    if (seq !== watchState.seq) return;
+    watchState.stream = { url: "", mode: "pending", subtitles: [] };
+    watchState.isPlaying = false;
+    renderWatchPlayer();
+  }
+}
+
+async function loadWatchSeason(seasonNum) {
+  const seq = ++watchState.seq;
+  watchState.season = seasonNum;
+  watchState.episode = 1;
+  watchState.episodeName = "";
+  watchState.episodes = [];
+  watchState.mode = "stream";
+  syncUrlState();
+  renderWatchPlayer();
+
+  try {
+    const data = await tmdb(`/tv/${watchState.id}/season/${seasonNum}`);
+    if (seq !== watchState.seq) return;
+    watchState.episodes = data.episodes || [];
+    const firstEp = watchState.episodes[0];
+    if (firstEp) {
+      watchState.episode = firstEp.episode_number;
+      watchState.episodeName = firstEp.name || "";
+    }
+    syncUrlState();
+    await refreshWatchStream();
+  } catch {
+    if (seq !== watchState.seq) return;
+    watchState.episodes = [];
+    renderWatchPlayer();
+  }
+}
+
+function syncHeaderNav() {
+  const navTabs = $("#navTabs");
+  if (!navTabs) return;
+  const target = watchState.type === "tv" ? "tv" : "movies";
+  $$(".tab", navTabs).forEach((el) => {
+    el.classList.toggle("is-active", el.dataset.watchNav === target);
+  });
+  const active = $(".tab.is-active", navTabs);
+  if (active) moveTabIndicator(active, true);
+}
+
+function bindWatchEvents() {
+  bindNavbarScroll();
+  bindRowArrowClicks(document);
+
+  const navTabs = $("#navTabs");
+  const syncPill = () => moveTabIndicator($(".tab.is-active", navTabs), true);
+  window.addEventListener("resize", () => {
+    syncPill();
+    setupRowScrollers($("#watchRecs"));
+  });
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncPill);
+  }
+  if (typeof ResizeObserver !== "undefined" && navTabs) {
+    new ResizeObserver(syncPill).observe(navTabs);
+  }
+
+  $("#searchForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = $("#q").value.trim();
+    window.location.href = val ? `./?q=${encodeURIComponent(val)}` : "./";
+  });
+
+  $("#q")?.addEventListener("input", (e) => {
+    const val = e.target.value;
+    $("#searchForm").classList.toggle("has-value", Boolean(val.trim()));
+    $("#clearSearch").hidden = !val;
+  });
+
+  $("#clearSearch")?.addEventListener("click", () => {
+    $("#q").value = "";
+    $("#searchForm").classList.remove("has-value");
+    $("#clearSearch").hidden = true;
+    $("#q").focus();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (e.target.id === "lightsDimmer") {
+      setLightsOff(false);
+      return;
+    }
+
+    if (e.target.closest("#watchBackBtn")) {
+      goBackBrowse();
+      return;
+    }
+
+    if (e.target.closest("#watchShareBtn")) {
+      const btn = e.target.closest("#watchShareBtn");
+      const href = window.location.href;
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(href).then(() => {
+          btn.textContent = "Link Copied!";
+          setTimeout(() => { btn.textContent = "Copy Watch Link"; }, 1800);
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    const srvBtn = e.target.closest("[data-player-server]");
+    if (srvBtn) {
+      watchState.serverIndex = Number(srvBtn.dataset.playerServer);
+      watchState.mode = "stream";
+      syncUrlState();
+      refreshWatchStream();
+      return;
+    }
+
+    if (e.target.closest("[data-watch-trailer-toggle]")) {
+      if (watchState.mode === "trailer") {
+        watchState.mode = "stream";
+      } else if (watchState.trailerKey) {
+        watchState.mode = "trailer";
+        watchState.activeTrailerKey = watchState.trailerKey;
+      }
+      syncUrlState();
+      renderWatchPlayer();
+      if (watchState.details) renderWatchDetails(watchState.details);
+      return;
+    }
+
+    const videoBtn = e.target.closest("[data-play-video]");
+    if (videoBtn) {
+      watchState.mode = "trailer";
+      watchState.activeTrailerKey = videoBtn.dataset.playVideo;
+      syncUrlState();
+      renderWatchPlayer();
+      renderWatchDetails(watchState.details);
+      window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+      return;
+    }
+
+    const seasonBtn = e.target.closest("[data-player-season]");
+    if (seasonBtn) {
+      loadWatchSeason(Number(seasonBtn.dataset.playerSeason));
+      return;
+    }
+
+    const epBtn = e.target.closest("[data-player-episode]");
+    if (epBtn && !epBtn.disabled) {
+      const epNum = Number(epBtn.dataset.playerEpisode);
+      watchState.episode = epNum;
+      watchState.mode = "stream";
+      const found = watchState.episodes.find((ep) => ep.episode_number === epNum);
+      watchState.episodeName = found?.name || "";
+      syncUrlState();
+      refreshWatchStream();
+      return;
+    }
+
+    const cardEl = e.target.closest(".card[data-id]");
+    if (cardEl && !e.target.closest("a")) {
+      const trailerMode = Boolean(e.target.closest('[data-action="trailer"]'));
+      window.location.href = getWatchUrl(cardEl.dataset.id, cardEl.dataset.type || "movie", {
+        trailer: trailerMode
+      });
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName || "");
+    if (e.key === "Escape" && $("#watchShell")?.classList.contains("is-css-fullscreen")) {
+      exitAnyFullscreen($("#watchShell"));
+      syncWatchFsUi();
+    } else if (e.key === "Escape" && watchState.lightsOff) {
+      setLightsOff(false);
+    } else if (e.key === "/" && !typing) {
+      e.preventDefault();
+      $("#q")?.focus();
+    } else if ((e.key === "f" || e.key === "F") && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      toggleWatchFullscreen();
+    } else if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("card")) {
+      e.preventDefault();
+      window.location.href = getWatchUrl(e.target.dataset.id, e.target.dataset.type || "movie");
+    }
+  });
+}
+
+async function initWatch() {
+  bindWatchEvents();
+
+  const params = new URLSearchParams(window.location.search);
+  const rawId = params.get("id");
+  const type = params.get("type") === "tv" ? "tv" : "movie";
+  const seasonParam = Number(params.get("season")) || 1;
+  const episodeParam = Number(params.get("episode")) || 1;
+  const wantTrailer = params.get("trailer") === "1";
+
+  watchState.type = type;
+  syncHeaderNav();
+
+  if (!rawId) {
+    $("#watchPlayerArea").innerHTML = `
+      <div class="watch-empty">
+        <h2>No title selected</h2>
+        <p>Pick a movie or TV series from the catalog to start watching.</p>
+        <a class="btn" href="./">Browse Movies &amp; Series</a>
+      </div>`;
+    return;
+  }
+
+  watchState.id = rawId;
+  watchState.season = seasonParam;
+  watchState.episode = episodeParam;
+
+  const seq = ++watchState.seq;
+
+  try {
+    const d = await tmdb(`/${type}/${rawId}`, {
+      append_to_response: "videos,watch/providers,credits,recommendations,similar,images,release_dates,content_ratings",
+      include_video_language: "en,ml,hi,ta,null",
+      include_image_language: "en,ml,hi,ta,null"
+    });
+    if (seq !== watchState.seq) return;
+
+    const ytVids = (d.videos?.results || []).filter((v) => v.site === "YouTube");
+    const trailer = ytVids.find((v) => v.type === "Trailer") || ytVids.find((v) => v.type === "Teaser") || ytVids[0];
+
+    watchState.details = d;
+    watchState.title = d.title || d.name || "Untitled";
+    watchState.year = (d.release_date || d.first_air_date || "").slice(0, 4);
+    watchState.backdrop = d.backdrop_path || "";
+    watchState.logoPath = pickBestLogo(d.images?.logos, { original_language: d.original_language });
+    watchState.videos = ytVids;
+    watchState.trailerKey = trailer?.key || "";
+    watchState.activeTrailerKey = watchState.trailerKey;
+    watchState.mode = wantTrailer && watchState.trailerKey ? "trailer" : "stream";
+
+    document.title = `${watchState.title}${watchState.year ? ` (${watchState.year})` : ""} — Absolute Padam`;
+
+    const backdropBox = $("#watchBackdrop");
+    if (backdropBox && watchState.backdrop) {
+      backdropBox.innerHTML = `<img src="${IMG}w1280${watchState.backdrop}" alt="">`;
+      backdropBox.classList.add("is-ready");
+    }
+
+    if (type === "tv") {
+      const seasons = (d.seasons || []).filter((s) => s.season_number > 0);
+      watchState.seasons = seasons.length ? seasons : d.seasons || [];
+      if (watchState.seasons.length && !watchState.seasons.some((s) => s.season_number === watchState.season)) {
+        watchState.season = watchState.seasons[0].season_number;
+      }
+      const seasonData = await tmdb(`/tv/${rawId}/season/${watchState.season}`).catch(() => ({ episodes: [] }));
+      if (seq !== watchState.seq) return;
+      watchState.episodes = seasonData.episodes || [];
+      const activeEp = watchState.episodes.find((e) => e.episode_number === watchState.episode) || watchState.episodes[0];
+      if (activeEp) {
+        watchState.episode = activeEp.episode_number;
+        watchState.episodeName = activeEp.name || "";
+      }
+    }
+
+    syncUrlState();
+    renderWatchDetails(d);
+    renderRecommendations(d);
+    await refreshWatchStream();
+  } catch {
+    if (seq !== watchState.seq) return;
+    $("#watchPlayerArea").innerHTML = `
+      <div class="watch-empty">
+        <h2>Couldn’t load this title</h2>
+        <p>Check your connection or TMDB key and return to browse.</p>
+        <a class="btn" href="./">Back to Browse</a>
+      </div>`;
+  }
+}
+
+initWatch();

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Watch — Absolute Padam</title>
+  <meta name="description"
+    content="Stream movies and TV series on Absolute Padam with full title details, cast, trailers, episodes, and recommendations.">
+  <link rel="icon" type="image/png" href="assets/wolf-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@700;800&family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Inter:wght@600;700;800&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body class="watch-page">
+  <div class="ambient" aria-hidden="true"></div>
+  <div class="watch-backdrop" id="watchBackdrop" aria-hidden="true"></div>
+  <div class="lights-dimmer" id="lightsDimmer" aria-hidden="true"></div>
+
+  <header class="nav" id="navbar">
+    <a class="logo" href="./" id="logoLink">
+      <img class="logo-mark-img" src="assets/wolf-logo.png" alt="">
+      <span class="logo-wordmark">
+        <span class="logo-en">ABSOLUTE</span>
+        <span class="logo-ml" lang="ml">പടം</span>
+      </span>
+    </a>
+
+    <form id="searchForm" class="search-wrap" role="search">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input id="q" type="search" placeholder="Search movies &amp; series…" aria-label="Search movies and TV series"
+        autocomplete="off">
+      <button type="button" id="clearSearch" class="search-clear" aria-label="Clear search" hidden>&times;</button>
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+    </form>
+
+    <div class="nav-right">
+      <nav class="tabs" id="navTabs" aria-label="Browse category">
+        <span class="tab-indicator" id="tabIndicator" aria-hidden="true"></span>
+        <a class="tab" href="./" data-watch-nav="home">Home</a>
+        <a class="tab" href="./?tab=movies" data-watch-nav="movies">Movies</a>
+        <a class="tab" href="./?tab=tv" data-watch-nav="tv">TV Series</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="watchMain" class="watch-main">
+    <div id="watchShell" class="watch-shell">
+      <section id="watchPlayerArea" class="watch-player-area" aria-label="Video player">
+        <div class="loader">Loading player &amp; details…</div>
+      </section>
+      <section id="watchDetails" class="watch-details" aria-label="Title details" hidden></section>
+    </div>
+    <section id="watchRecs" class="watch-recs" aria-label="More like this" hidden></section>
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <p class="footer-brand"><strong>Absolute Padam</strong> — Cinema discovery across English, Malayalam, Hindi &amp;
+        Tamil.</p>
+      <p>Movie and TV series data and images come from TMDB. This product uses the TMDB API but is not endorsed or
+        certified by TMDB. Where-to-watch data is provided by JustWatch.</p>
+    </div>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/shared.js"></script>
+  <script src="js/watch.js"></script>
+</body>
+
+</html>

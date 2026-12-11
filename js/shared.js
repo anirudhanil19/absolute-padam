@@ -210,7 +210,7 @@ function buildCard(item, options = {}) {
     : `<button type="button" class="card-action secondary" data-action="trailer" data-id="${item.id}" data-type="${item._type}">Watch Trailer</button>`;
 
   return `
-    <div class="card ${formattedDate ? "has-release-date" : ""} ${rankClass}" data-id="${item.id}" data-type="${item._type}" tabindex="0" role="button" aria-label="${esc(rank ? `#${rank} ${item._title}` : item._title)}">
+    <div class="card ${formattedDate ? "has-release-date" : ""} ${rankClass}" data-id="${item.id}" data-type="${item._type}" data-title="${esc(item._title)}" tabindex="0" role="button" aria-label="${esc(rank ? `#${rank} ${item._title}` : item._title)}">
       <div class="card-frame">
         ${rankMarkup}
         <div class="card-media">
@@ -219,7 +219,7 @@ function buildCard(item, options = {}) {
             ${rating}
             ${releaseBadge}
             <div class="card-overlay">
-              <a class="card-action primary" href="${watchHref}" data-action="watch" data-id="${item.id}" data-type="${item._type}">
+              <a class="card-action primary" href="${watchHref}" data-action="watch" data-id="${item.id}" data-type="${item._type}" data-title="${esc(item._title)}">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
                 Watch Now
               </a>
@@ -389,3 +389,357 @@ function exitAnyFullscreen(cssHost) {
   else if (document.mozCancelFullScreen && document.mozFullScreenElement) document.mozCancelFullScreen();
   else if (document.msExitFullscreen && document.msFullscreenElement) document.msExitFullscreen();
 }
+
+let glitchToastTimer = 0;
+let glitchExitTimer = 0;
+let glitchBurstTimer = 0;
+
+function showGlitchToast(message = "SORRY CONTENT ILLA") {
+  const finalText = String(message || "SORRY CONTENT ILLA");
+  let backdrop = $("#svGlitchBackdrop");
+  if (!backdrop) {
+    backdrop = document.createElement("div");
+    backdrop.id = "svGlitchBackdrop";
+    backdrop.className = "sv-glitch-backdrop";
+    backdrop.setAttribute("aria-hidden", "true");
+    backdrop.hidden = true;
+    document.body.append(backdrop);
+  }
+
+  let toast = $("#noContentToast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "noContentToast";
+    toast.className = "no-content-toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "assertive");
+    toast.innerHTML = `
+      <div class="sv-ghost is-cyan" aria-hidden="true"></div>
+      <div class="sv-ghost is-magenta" aria-hidden="true"></div>
+      <div class="sv-ghost is-red" aria-hidden="true"></div>
+      <div class="sv-card">
+        <div class="sv-halftone" aria-hidden="true"></div>
+        <div class="sv-slice s1" aria-hidden="true"></div>
+        <div class="sv-slice s2" aria-hidden="true"></div>
+        <div class="sv-slice s3" aria-hidden="true"></div>
+        <div class="sv-text-wrap" data-text="${esc(finalText)}">
+          <span class="sv-chars"></span>
+        </div>
+        <div class="sv-sub">Signal lost across realities · Try another title or source</div>
+      </div>`;
+    document.body.append(toast);
+  }
+
+  const textWrap = toast.querySelector(".sv-text-wrap");
+  const charsHost = toast.querySelector(".sv-chars");
+  if (textWrap) textWrap.setAttribute("data-text", finalText);
+
+  if (charsHost) {
+    charsHost.innerHTML = Array.from(finalText)
+      .map((ch, idx) =>
+        ch === " "
+          ? `<span class="sv-space" aria-hidden="true">&nbsp;</span>`
+          : `<span class="sv-char" style="--ci:${idx}" data-ch="${esc(ch)}">${esc(ch)}</span>`
+      )
+      .join("");
+  }
+
+  window.clearTimeout(glitchToastTimer);
+  window.clearTimeout(glitchExitTimer);
+  window.clearInterval(glitchBurstTimer);
+
+  backdrop.classList.remove("is-entering", "is-exiting");
+  toast.classList.remove("is-entering", "is-stable", "is-exiting", "is-visible");
+  backdrop.hidden = false;
+  toast.hidden = false;
+  void toast.offsetWidth;
+
+  backdrop.classList.add("is-entering");
+  toast.classList.add("is-visible", "is-entering");
+
+  const charEls = charsHost ? Array.from(charsHost.querySelectorAll(".sv-char")) : [];
+  if (!reducedMotion() && charEls.length) {
+    const glyphs = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#@$%&";
+    let tick = 0;
+    const totalTicks = 13;
+    glitchBurstTimer = window.setInterval(() => {
+      tick += 1;
+      const progress = tick / totalTicks;
+      const lockedCount = Math.floor(progress * charEls.length);
+
+      for (let i = 0; i < charEls.length; i += 1) {
+        const el = charEls[i];
+        const orig = el.dataset.ch || "";
+        if (i < lockedCount || tick >= totalTicks) {
+          el.textContent = orig;
+          el.style.transform = "";
+          el.style.color = "";
+          el.style.opacity = "";
+          continue;
+        }
+        const jumpX = ((i * 13 + tick * 7) % 11) - 5;
+        const jumpY = ((i * 5 + tick * 9) % 7) - 3;
+        el.textContent = tick < 9 && (i + tick) % 3 === 0 ? glyphs[(i * 7 + tick * 17) % glyphs.length] : orig;
+        el.style.transform = `translate3d(${jumpX}px, ${jumpY}px, 0)`;
+        el.style.color = tick % 3 === 0 ? "#00f0ff" : tick % 3 === 1 ? "#ff1e8a" : "#e50914";
+        el.style.opacity = tick % 4 === 0 ? "0.72" : "1";
+      }
+
+      if (tick >= totalTicks) {
+        window.clearInterval(glitchBurstTimer);
+        glitchBurstTimer = 0;
+      }
+    }, 52);
+  }
+
+  // After 850ms reconstruction completes -> crisp stable display
+  glitchToastTimer = window.setTimeout(() => {
+    window.clearInterval(glitchBurstTimer);
+    glitchBurstTimer = 0;
+    for (const el of charEls) {
+      el.textContent = el.dataset.ch || "";
+      el.style.transform = "";
+      el.style.color = "";
+      el.style.opacity = "";
+    }
+    backdrop.classList.remove("is-entering");
+    toast.classList.remove("is-entering");
+    toast.classList.add("is-stable");
+
+    // Hold readable, then trigger dimensional exit
+    glitchToastTimer = window.setTimeout(() => {
+      backdrop.classList.add("is-exiting");
+      toast.classList.remove("is-stable");
+      toast.classList.add("is-exiting");
+
+      glitchExitTimer = window.setTimeout(() => {
+        backdrop.classList.remove("is-exiting");
+        backdrop.hidden = true;
+        toast.classList.remove("is-visible", "is-exiting");
+        toast.hidden = true;
+      }, reducedMotion() ? 40 : 380);
+    }, reducedMotion() ? 1600 : 1950);
+  }, reducedMotion() ? 20 : 850);
+}
+
+(() => {
+  const isWatchPage = window.location.pathname.endsWith("/watch.html");
+  let isClosing = false;
+  let seqTimer = 0;
+  let clackTimer = 0;
+  let revealTimer = 0;
+
+  function safeSessionGet(key) {
+    try { return window.sessionStorage.getItem(key); } catch { return null; }
+  }
+  function safeSessionSet(key, val) {
+    try { window.sessionStorage.setItem(key, val); } catch {}
+  }
+  function safeSessionRemove(key) {
+    try { window.sessionStorage.removeItem(key); } catch {}
+  }
+
+  function playSlateClackSound() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ac = new Ctx();
+      const dur = 0.055;
+      const sampleCount = Math.floor(ac.sampleRate * dur);
+      const buffer = ac.createBuffer(1, sampleCount, ac.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i += 1) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp((-i / sampleCount) * 8);
+      }
+      const noise = ac.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = ac.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.value = 1450;
+      filter.Q.value = 1.6;
+
+      const gain = ac.createGain();
+      gain.gain.setValueAtTime(0.14, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + dur);
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(ac.destination);
+      noise.start();
+      noise.onended = () => {
+        if (ac.state !== "closed") ac.close().catch(() => {});
+      };
+    } catch {
+      // Audio playback blocked or unsupported; continue silent visual transition
+    }
+  }
+
+  function extractTitleFromElement(el) {
+    if (!el) return "";
+    const dataTitle = el.dataset?.title || el.getAttribute?.("data-title");
+    if (dataTitle) return dataTitle.trim();
+    const card = el.closest?.(".card");
+    const cardTitle = card?.dataset?.title || card?.querySelector?.(".t")?.textContent?.trim();
+    if (cardTitle) return cardTitle;
+    const modal = el.closest?.(".modal");
+    const modalTitle = modal?.querySelector?.("h2, .modal-title")?.textContent?.trim();
+    if (modalTitle) return modalTitle;
+    const hero = el.closest?.(".hero");
+    const heroTitle = hero?.querySelector?.(".hero-logo")?.getAttribute?.("alt") || hero?.querySelector?.("h1")?.textContent?.trim();
+    if (heroTitle) return heroTitle;
+    return "";
+  }
+
+  function getOverlay() {
+    let overlay = $("#clapperTransition");
+    if (overlay) return overlay;
+
+    overlay = document.createElement("div");
+    overlay.id = "clapperTransition";
+    overlay.className = "clapper-transition";
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.hidden = true;
+    overlay.innerHTML = `
+      <div class="clapper-shade"></div>
+      <div class="clapper-ambient" aria-hidden="true"></div>
+      <div class="clapperboard">
+        <div class="clapperboard-top"></div>
+        <div class="clapperboard-body">
+          <div class="clapperboard-brand">
+            <img class="clapperboard-wolf" src="assets/wolf-logo.png" alt="">
+            <span class="clapperboard-wordmark">
+              <span class="clapperboard-en">ABSOLUTE</span>
+              <span class="clapperboard-ml" lang="ml">പടം</span>
+            </span>
+          </div>
+          <div class="clapperboard-title-box">
+            <span class="clapperboard-title-label">PRESENTS</span>
+            <div class="clapperboard-title" id="clapperMovieTitle">FEATURE PRESENTATION</div>
+          </div>
+          <div class="clapperboard-meta">
+            <span><b>SCENE</b>01</span>
+            <span><b>TAKE</b>01</span>
+            <span><b>ROLL</b>AP</span>
+          </div>
+          <div class="clapperboard-footer"><span>ABSOLUTE PADAM STUDIOS</span><i></i><span>CAMERA ROLLING</span></div>
+        </div>
+      </div>`;
+    document.body.append(overlay);
+    return overlay;
+  }
+
+  function resetClapperOverlay() {
+    isClosing = false;
+    window.clearTimeout(seqTimer);
+    window.clearTimeout(clackTimer);
+    const overlay = $("#clapperTransition");
+    if (overlay) {
+      overlay.hidden = true;
+      overlay.classList.remove("is-closing", "is-opening", "is-sequence", "is-quick");
+    }
+    $("#clapperRevealShade")?.remove();
+    document.body.classList.remove("is-clap-reveal");
+  }
+
+  function closeWithClapperboard(onComplete, title = "", mode = "full") {
+    if (typeof onComplete !== "function") return;
+    if (isClosing) return;
+    isClosing = true;
+    window.clearTimeout(seqTimer);
+    window.clearTimeout(clackTimer);
+    window.clearTimeout(revealTimer);
+
+    const resolvedTitle = String(title || "").trim() || "FEATURE PRESENTATION";
+    safeSessionSet("ap_clap_reveal", "1");
+
+    if (reducedMotion()) {
+      seqTimer = window.setTimeout(onComplete, 50);
+      return;
+    }
+
+    const overlay = getOverlay();
+    const titleEl = overlay.querySelector("#clapperMovieTitle");
+    if (titleEl) titleEl.textContent = resolvedTitle;
+
+    overlay.classList.remove("is-opening", "is-closing", "is-sequence", "is-quick");
+    overlay.hidden = false;
+    void overlay.offsetWidth;
+
+    const duration = mode === "quick" ? 420 : 2700;
+    const animClass = mode === "quick" ? "is-quick" : "is-sequence";
+    overlay.classList.add(animClass);
+
+    if (mode !== "quick") {
+      clackTimer = window.setTimeout(playSlateClackSound, 2140);
+    }
+
+    seqTimer = window.setTimeout(() => {
+      onComplete();
+    }, duration);
+  }
+
+  window.closeWithClapperboard = closeWithClapperboard;
+
+  if (isWatchPage && !reducedMotion() && safeSessionGet("ap_clap_reveal") === "1") {
+    safeSessionRemove("ap_clap_reveal");
+    document.body.classList.add("is-clap-reveal");
+    const reveal = document.createElement("div");
+    reveal.id = "clapperRevealShade";
+    reveal.className = "clapper-reveal-shade";
+    reveal.setAttribute("aria-hidden", "true");
+    document.body.append(reveal);
+    void reveal.offsetWidth;
+    reveal.classList.add("is-fading");
+    revealTimer = window.setTimeout(() => {
+      reveal.remove();
+      document.body.classList.remove("is-clap-reveal");
+    }, 420);
+  } else {
+    safeSessionRemove("ap_clap_reveal");
+  }
+
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) resetClapperOverlay();
+  });
+
+  window.addEventListener("pagehide", () => {
+    window.clearTimeout(clackTimer);
+  });
+
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (
+      !link ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      (link.target && link.target !== "_self") ||
+      link.hasAttribute("download")
+    ) return;
+
+    let destination;
+    try {
+      destination = new URL(link.href, window.location.href);
+    } catch {
+      return;
+    }
+
+    const goingToWatch = destination.origin === window.location.origin &&
+      destination.pathname.endsWith("/watch.html");
+    const leavingWatchPage = isWatchPage && destination.origin === window.location.origin && (
+      destination.pathname !== window.location.pathname ||
+      destination.search !== window.location.search ||
+      destination.hash !== window.location.hash
+    );
+    if (!goingToWatch && !leavingWatchPage) return;
+
+    event.preventDefault();
+    const movieTitle = extractTitleFromElement(link);
+    const mode = goingToWatch ? "full" : "quick";
+    closeWithClapperboard(() => window.location.assign(destination.href), movieTitle, mode);
+  });
+})();

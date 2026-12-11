@@ -14,9 +14,19 @@ const watchState = {
   episode: 1,
   episodeName: "",
   serverIndex: 0,
+  sourceKind: "embed", // "embed" | "direct"
+  activeDirectIndex: -1,
+  downloadDrawerOpen: false,
+  embedApiProvider: "all",
+  embedApiLoading: false,
+  embedApiError: "",
+  directStreams: [],
   seasons: [],
   episodes: [],
   stream: null,
+  qualities: [],
+  activeQualityKey: "auto",
+  activeTrackIndex: 0,
   isPlaying: false,
   isMuted: false,
   volume: 1,
@@ -24,10 +34,26 @@ const watchState = {
   theater: false,
   lightsOff: false,
   ccEnabled: false,
+  hlsInstance: null,
+  blobUrls: [],
+  directAbort: null,
   seq: 0
 };
 
 const VOTE_STORAGE_KEY = "ap_watch_votes_v1";
+
+function destroyPlaybackResources() {
+  if (watchState.hlsInstance) {
+    try { watchState.hlsInstance.destroy(); } catch {}
+    watchState.hlsInstance = null;
+  }
+  if (watchState.blobUrls.length) {
+    for (const u of watchState.blobUrls) {
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+    watchState.blobUrls = [];
+  }
+}
 
 function getVoteMap() {
   try {
@@ -78,6 +104,7 @@ function syncActionBarUi() {
   const vote = getTitleVote();
   const likeBtn = $("#likeBtn");
   const dislikeBtn = $("#dislikeBtn");
+  const dlBtn = $("#barDownloadBtn");
   if (likeBtn) {
     likeBtn.classList.toggle("is-liked", vote === "like");
     likeBtn.setAttribute("aria-pressed", String(vote === "like"));
@@ -85,6 +112,10 @@ function syncActionBarUi() {
   if (dislikeBtn) {
     dislikeBtn.classList.toggle("is-disliked", vote === "dislike");
     dislikeBtn.setAttribute("aria-pressed", String(vote === "dislike"));
+  }
+  if (dlBtn) {
+    dlBtn.classList.toggle("is-active", watchState.downloadDrawerOpen);
+    dlBtn.setAttribute("aria-pressed", String(watchState.downloadDrawerOpen));
   }
   setLightsOff(watchState.lightsOff);
 }
@@ -127,16 +158,21 @@ function formatVotes(n) {
 }
 
 function goBackBrowse() {
-  try {
-    if (document.referrer) {
-      const ref = new URL(document.referrer);
-      if (ref.origin === window.location.origin && !ref.pathname.endsWith("/watch.html")) {
-        history.back();
-        return;
+  const navigateBack = () => {
+    try {
+      if (document.referrer) {
+        const ref = new URL(document.referrer);
+        if (ref.origin === window.location.origin && !ref.pathname.endsWith("/watch.html")) {
+          history.back();
+          return;
+        }
       }
-    }
-  } catch {}
-  window.location.href = watchState.type === "tv" ? "./?tab=tv" : "./";
+    } catch {}
+    window.location.href = watchState.type === "tv" ? "./?tab=tv" : "./";
+  };
+
+  if (typeof window.closeWithClapperboard === "function") window.closeWithClapperboard(navigateBack, watchState.title, "quick");
+  else navigateBack();
 }
 
 const FS_ENTER_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
@@ -202,13 +238,88 @@ function toggleWatchFullscreen() {
   enterFallbackFullscreen();
 }
 
-function wireWatchControls() {
+function getActiveHlsQualityLabel() {
+  if (!watchState.hlsInstance) return "Auto";
+  const level = watchState.hlsInstance.currentLevel;
+  if (level < 0) {
+    const autoLevel = watchState.hlsInstance.loadLevel;
+    const lvlObj = autoLevel >= 0 ? watchState.hlsInstance.levels?.[autoLevel] : null;
+    return lvlObj?.height ? `Auto (${lvlObj.height}p)` : "Auto";
+  }
+  const lvl = watchState.hlsInstance.levels?.[level];
+  return lvl?.height ? `${lvl.height}p` : `L${level + 1}`;
+}
+
+function hydrateHlsPlayer(video, stream) {
+  if (!video || !stream?.url) return;
+  if (typeof Hls !== "undefined" && Hls.isSupported()) {
+    const hls = new Hls({ enableWorker: true });
+    watchState.hlsInstance = hls;
+    hls.loadSource(stream.url);
+    hls.attachMedia(video);
+
+    hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+      const levels = (data?.levels || [])
+        .map((lvl, idx) => ({
+          key: String(idx),
+          label: lvl.height ? `${lvl.height}p` : `Track ${idx + 1}`,
+          height: lvl.height || 0
+        }))
+        .sort((a, b) => b.height - a.height);
+      watchState.qualities = [{ key: "auto", label: "Auto" }, ...levels];
+      watchState.activeQualityKey = "auto";
+      const qBtn = $("#ctrlQuality");
+      if (qBtn) {
+        qBtn.hidden = watchState.qualities.length <= 1;
+        qBtn.textContent = getActiveHlsQualityLabel();
+      }
+      video.play().catch(() => {});
+    });
+
+    hls.on(Hls.Events.LEVEL_SWITCHED, () => {
+      const qBtn = $("#ctrlQuality");
+      if (qBtn) qBtn.textContent = getActiveHlsQualityLabel();
+    });
+
+    hls.on(Hls.Events.ERROR, (_evt, data) => {
+      if (!data?.fatal) return;
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      else hls.destroy();
+    });
+  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+    video.src = stream.url;
+    video.play().catch(() => {});
+  }
+}
+
+async function hydrateSubtitleTracks(video, subtitles, seq) {
+  if (!video || !Array.isArray(subtitles) || !subtitles.length) return;
+  for (let i = 0; i < subtitles.length; i++) {
+    const sub = subtitles[i];
+    if (!sub.needsConvert) continue;
+    try {
+      const res = await fetch(sub.src);
+      if (seq !== watchState.seq || !res.ok) continue;
+      const text = await res.text();
+      if (seq !== watchState.seq) continue;
+      const vtt = convertSrtToVtt(text);
+      const blobUrl = URL.createObjectURL(new Blob([vtt], { type: "text/vtt" }));
+      watchState.blobUrls.push(blobUrl);
+      const trackEl = video.querySelectorAll("track")[i];
+      if (trackEl) trackEl.src = blobUrl;
+    } catch {}
+  }
+}
+
+function wireWatchControls(streamSeq) {
   const video = $("#playerVideo");
   const seek = $("#playerSeek");
   const vol = $("#playerVol");
   const timeEl = $("#playerTime");
   const playBtn = $("#ctrlPlay");
   const centerPlay = $("#playerCenterPlay");
+  const ccLangBtn = $("#ctrlCCLang");
+  const stream = watchState.stream;
 
   const updatePlayIcons = (playing) => {
     watchState.isPlaying = playing;
@@ -268,6 +379,16 @@ function wireWatchControls() {
     $("#ctrlSpeed").textContent = `${next}x`;
   });
 
+  $("#ctrlQuality")?.addEventListener("click", () => {
+    if (!watchState.hlsInstance || !watchState.qualities.length) return;
+    const idx = watchState.qualities.findIndex((q) => q.key === watchState.activeQualityKey);
+    const next = watchState.qualities[(idx + 1) % watchState.qualities.length];
+    if (!next) return;
+    watchState.activeQualityKey = next.key;
+    watchState.hlsInstance.currentLevel = next.key === "auto" ? -1 : Number(next.key);
+    $("#ctrlQuality").textContent = getActiveHlsQualityLabel();
+  });
+
   const renderSubtitles = () => {
     const box = $("#playerSubtitles");
     if (!box || !video) return;
@@ -294,8 +415,16 @@ function wireWatchControls() {
 
   const syncTextTracks = () => {
     if (!video || !video.textTracks) return;
-    for (const track of video.textTracks) {
-      track.mode = watchState.ccEnabled ? "hidden" : "disabled";
+    const tracks = Array.from(video.textTracks);
+    const safeIdx = tracks.length ? ((watchState.activeTrackIndex % tracks.length) + tracks.length) % tracks.length : 0;
+    watchState.activeTrackIndex = safeIdx;
+    tracks.forEach((track, idx) => {
+      track.mode = watchState.ccEnabled && idx === safeIdx ? "hidden" : "disabled";
+    });
+    if (ccLangBtn) {
+      ccLangBtn.hidden = tracks.length <= 1;
+      const activeSub = (stream?.subtitles || [])[safeIdx];
+      ccLangBtn.textContent = (activeSub?.lang || tracks[safeIdx]?.language || "SUB").toUpperCase().slice(0, 4);
     }
     renderSubtitles();
   };
@@ -303,6 +432,14 @@ function wireWatchControls() {
   $("#ctrlCC")?.addEventListener("click", () => {
     watchState.ccEnabled = !watchState.ccEnabled;
     $("#ctrlCC").classList.toggle("is-active", watchState.ccEnabled);
+    syncTextTracks();
+  });
+
+  ccLangBtn?.addEventListener("click", () => {
+    if (!video?.textTracks?.length) return;
+    watchState.ccEnabled = true;
+    $("#ctrlCC")?.classList.add("is-active");
+    watchState.activeTrackIndex = (watchState.activeTrackIndex + 1) % video.textTracks.length;
     syncTextTracks();
   });
 
@@ -328,13 +465,20 @@ function wireWatchControls() {
     video.muted = watchState.isMuted;
     video.playbackRate = watchState.speed;
 
+    if (stream?.mode === "hls") {
+      hydrateHlsPlayer(video, stream);
+    }
+    if (stream?.subtitles?.length) {
+      hydrateSubtitleTracks(video, stream.subtitles, streamSeq);
+    }
+
     for (const track of video.textTracks || []) {
       track.addEventListener("cuechange", renderSubtitles);
     }
     video.textTracks?.addEventListener?.("addtrack", (ev) => {
       if (!ev.track) return;
-      ev.track.mode = watchState.ccEnabled ? "hidden" : "disabled";
       ev.track.addEventListener("cuechange", renderSubtitles);
+      syncTextTracks();
     });
     syncTextTracks();
 
@@ -369,7 +513,82 @@ function getAdjacentEpisodes() {
   };
 }
 
+function renderSourcesAndDownloadsHtml() {
+  const inTrailer = watchState.mode === "trailer";
+  const savedApiBase = getTmdbEmbedApiBase();
+  const providers = getTmdbEmbedProvidersList();
+
+  let directListHtml = "";
+  if (watchState.downloadDrawerOpen) {
+    const providerOptions = [
+      `<option value="all" ${watchState.embedApiProvider === "all" ? "selected" : ""}>All 13 Built-in Providers</option>`,
+      ...providers.map(
+        (p) => `<option value="${esc(p.id)}" ${watchState.embedApiProvider === p.id ? "selected" : ""}>${esc(p.name)}</option>`
+      )
+    ].join("");
+
+    let streamRowsHtml = "";
+    if (watchState.embedApiLoading) {
+      streamRowsHtml = `<p class="note">Fetching direct streams &amp; download links from TMDB-Embed-API…</p>`;
+    } else if (watchState.embedApiError) {
+      streamRowsHtml = `<p class="direct-api-msg is-error">${esc(watchState.embedApiError)}</p>`;
+    } else if (watchState.directStreams.length) {
+      streamRowsHtml = `
+        <div class="direct-streams-list">
+          ${watchState.directStreams
+            .map((st, idx) => {
+              const isPlaying = watchState.sourceKind === "direct" && watchState.activeDirectIndex === idx && !inTrailer;
+              const dlAction = st.downloadable
+                ? `<a class="player-server-pill is-dl-ready" href="${esc(st.url)}" download target="_blank" rel="noopener">Download MP4</a>`
+                : `<button type="button" class="player-server-pill" data-copy-stream="${esc(st.url)}">Copy HLS Link</button>`;
+              return `
+                <div class="direct-stream-row ${isPlaying ? "is-active" : ""}">
+                  <div class="direct-stream-meta">
+                    <span class="direct-stream-title">${esc(st.title)}</span>
+                    <div class="direct-stream-badges">
+                      <span class="source-chip-badge">${esc(st.quality)}</span>
+                      <span class="source-chip-badge">${esc(st.provider)}</span>
+                      <span class="source-chip-badge">${st.mode === "hls" ? "HLS" : "MP4"}</span>
+                    </div>
+                  </div>
+                  <div class="direct-stream-actions">
+                    <button type="button" class="player-server-pill ${isPlaying ? "is-active" : ""}" data-play-direct="${idx}">${isPlaying ? "Playing" : "Play"}</button>
+                    ${dlAction}
+                  </div>
+                </div>`;
+            })
+            .join("")}
+        </div>`;
+    } else if (savedApiBase) {
+      streamRowsHtml = `<p class="note">Click <strong>Fetch Download Links</strong> to scan 13 built-in direct providers.</p>`;
+    } else {
+      streamRowsHtml = `<p class="note">Connect a self-hosted <code>Inside4ndroid/TMDB-Embed-API</code> URL (e.g. <code>http://localhost:8787</code>) for direct MP4 downloads, or use <strong>SuperEmbed</strong> video hosts above.</p>`;
+    }
+
+    directListHtml = `
+      <div class="download-drawer" id="downloadPanel">
+        <div class="download-drawer-head">
+          <div>
+            <h4>Direct Streams &amp; Downloads <span class="source-chip-badge">TMDB-Embed-API (13 Providers)</span></h4>
+          </div>
+          ${savedApiBase ? `<span class="direct-api-status">Connected: <strong>${esc(savedApiBase)}</strong></span>` : ""}
+        </div>
+        <form id="tmdbEmbedApiForm" class="download-api-form">
+          <input id="tmdbEmbedApiUrlInput" type="url" placeholder="https://your-tmdb-embed-api.example or http://localhost:8787" value="${esc(savedApiBase)}">
+          <select id="tmdbEmbedProviderSelect" aria-label="TMDB-Embed-API provider">${providerOptions}</select>
+          <button type="submit" class="player-server-pill is-active">Fetch Download Links</button>
+        </form>
+        ${streamRowsHtml}
+      </div>`;
+  }
+
+  return watchState.downloadDrawerOpen
+    ? `<section class="watch-sources-card" aria-label="Direct streams and downloads">${directListHtml}</section>`
+    : "";
+}
+
 function renderWatchPlayer() {
+  destroyPlaybackResources();
   const host = $("#watchPlayerArea");
   const servers = getNextStreamServers();
   const stream = watchState.stream || { url: "", mode: "pending", subtitles: [] };
@@ -377,18 +596,33 @@ function renderWatchPlayer() {
   const inTrailer = watchState.mode === "trailer" && Boolean(watchState.activeTrailerKey || watchState.trailerKey);
   const activeTrailerKey = watchState.activeTrailerKey || watchState.trailerKey;
 
+  const activeServerName = watchState.sourceKind === "direct"
+    ? (watchState.directStreams[watchState.activeDirectIndex]?.name || "Direct MP4/HLS")
+    : (servers[watchState.serverIndex]?.name || "Player");
+
   const subTitle = inTrailer
     ? `${isSeries ? "TV Series" : "Movie"} · Official Trailer`
     : isSeries
-      ? `TV Series · S${watchState.season} E${watchState.episode}${watchState.episodeName ? ` — ${watchState.episodeName}` : ""}`
-      : `Movie${watchState.year ? ` · ${watchState.year}` : ""}`;
+      ? `TV Series · S${watchState.season} E${watchState.episode}${watchState.episodeName ? ` — ${watchState.episodeName}` : ""} · ${activeServerName}`
+      : `Movie${watchState.year ? ` · ${watchState.year}` : ""} · ${activeServerName}`;
 
-  const serverPills = servers
-    .map(
-      (srv, idx) =>
-        `<button type="button" class="player-server-pill ${!inTrailer && idx === watchState.serverIndex ? "is-active" : ""}" data-player-server="${idx}">${esc(srv.name || `Server ${idx + 1}`)}</button>`
-    )
+  const serverMenuItems = servers
+    .map((server, idx) => {
+      const active = !inTrailer && watchState.sourceKind === "embed" && idx === watchState.serverIndex;
+      const badge = server.badge ? `<span class="source-chip-badge">${esc(server.badge)}</span>` : "";
+      return `<button type="button" class="source-chip ${active ? "is-active" : ""}" role="menuitemradio" aria-checked="${active}" data-player-server="${idx}"><span>${esc(server.name || `Server ${idx + 1}`)}</span>${badge}</button>`;
+    })
     .join("");
+  const topServerPill = `
+    <div class="source-dropdown">
+      <button type="button" class="player-server-pill is-active source-dropdown-trigger" id="topActiveSourceBtn" aria-haspopup="true" aria-expanded="false" aria-controls="sourceMenu">
+        <span class="source-dropdown-label">${esc(activeServerName)}</span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+      </button>
+      <div class="source-dropdown-menu" id="sourceMenu" role="menu" aria-label="Choose a streaming server" hidden>
+        ${serverMenuItems}
+      </div>
+    </div>`;
 
   const backdropImg = watchState.backdrop
     ? `<img class="player-backdrop" src="${IMG}w1280${watchState.backdrop}" alt="">`
@@ -397,27 +631,28 @@ function renderWatchPlayer() {
   let stageMedia = "";
   let stageClass = "";
   const isIframeLike = inTrailer || stream.mode === "iframe";
+  const isNativePlayer = !inTrailer && (stream.mode === "video" || stream.mode === "hls");
 
   if (inTrailer) {
     stageClass = "has-iframe";
     stageMedia = `<iframe class="player-iframe" src="https://www.youtube-nocookie.com/embed/${esc(activeTrailerKey)}?autoplay=1&rel=0" title="${esc(watchState.title)} — Trailer" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
   } else if (stream.mode === "iframe") {
     stageClass = "has-iframe";
-    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)}" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
-  } else if (stream.mode === "video") {
+    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+  } else if (isNativePlayer) {
     stageClass = "has-video";
     const tracks = (stream.subtitles || [])
       .map(
         (t, idx) =>
-          `<track kind="subtitles" label="${esc(t.label || `Sub ${idx + 1}`)}" srclang="${esc(t.lang || "en")}" src="${esc(t.src)}" ${idx === 0 && watchState.ccEnabled ? "default" : ""}>`
+          `<track kind="subtitles" label="${esc(t.label || `Sub ${idx + 1}`)}" srclang="${esc(t.lang || "en")}" src="${esc(t.needsConvert ? "" : t.src)}" ${idx === watchState.activeTrackIndex && watchState.ccEnabled ? "default" : ""}>`
       )
       .join("");
     const corsAttr = stream.subtitles?.length ? ' crossorigin="anonymous"' : "";
+    const srcAttr = stream.mode === "video" ? ` src="${esc(stream.url)}" autoplay` : "";
     stageMedia = `
-      <video id="playerVideo" class="player-video" src="${esc(stream.url)}"${corsAttr} playsinline autoplay>${tracks}</video>
+      <video id="playerVideo" class="player-video"${srcAttr}${corsAttr} playsinline>${tracks}</video>
       <div class="player-subtitles" id="playerSubtitles" aria-live="polite" hidden></div>`;
   } else {
-    const activeServerName = servers[watchState.serverIndex]?.name || "Player";
     stageMedia = `
       ${backdropImg}
       <div class="player-center">
@@ -428,7 +663,7 @@ function renderWatchPlayer() {
           </svg>
         </button>
         <h3>${esc(watchState.title)}</h3>
-        <p>Connect or switch stream source in <code>js/config.js</code>.</p>
+        <p>Choose another server from the menu above or connect a stream source in <code>js/config.js</code>.</p>
         ${watchState.trailerKey ? `
           <div class="player-center-actions">
             <button type="button" class="btn-ghost" data-watch-trailer-toggle>Watch Trailer Instead</button>
@@ -436,7 +671,7 @@ function renderWatchPlayer() {
       </div>`;
   }
 
-  const controlsHtml = isIframeLike
+  const controlsHtml = isIframeLike || !isNativePlayer
     ? ""
     : `
       <div class="player-controls" id="playerControls">
@@ -461,8 +696,10 @@ function renderWatchPlayer() {
             <span class="player-time" id="playerTime">00:00 / --:--</span>
           </div>
           <div class="player-ctrl-right">
+            <button type="button" class="ctrl-btn" id="ctrlQuality" aria-label="Video quality" hidden>Auto</button>
             <button type="button" class="ctrl-btn player-speed-btn" id="ctrlSpeed" aria-label="Playback speed">${watchState.speed}x</button>
             <button type="button" class="ctrl-btn ${watchState.ccEnabled ? "is-active" : ""}" id="ctrlCC" aria-label="Subtitles">CC</button>
+            <button type="button" class="ctrl-btn" id="ctrlCCLang" aria-label="Cycle subtitle track" hidden>SUB</button>
             <button type="button" class="ctrl-btn ${watchState.theater ? "is-active" : ""}" id="ctrlTheater" aria-label="Theater mode">Wide</button>
             <button type="button" class="ctrl-btn" id="ctrlFs" aria-label="Fullscreen">Full</button>
           </div>
@@ -540,7 +777,7 @@ function renderWatchPlayer() {
         </div>
       </div>
       <div class="player-top-actions">
-        ${serverPills}
+        ${topServerPill}
         ${trailerBtnMarkup}
       </div>
     </div>
@@ -558,6 +795,10 @@ function renderWatchPlayer() {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
           <span>Dislike</span>
         </button>
+        <button type="button" class="player-action-btn" id="barDownloadBtn" aria-pressed="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Download</span>
+        </button>
       </div>
       <div class="player-action-group is-right">
         <button type="button" class="player-action-btn" id="lightsOffBtn" aria-pressed="false">
@@ -571,10 +812,11 @@ function renderWatchPlayer() {
         <button type="button" class="player-action-btn player-fs-pill" id="barFsBtn" data-player-fs aria-label="Fullscreen (F)" title="Fullscreen (F)">${FS_ENTER_ICON}</button>
       </div>
     </div>
+    ${renderSourcesAndDownloadsHtml()}
     ${episodesHtml}
   `;
 
-  wireWatchControls();
+  wireWatchControls(watchState.seq);
 }
 
 function renderWatchDetails(d) {
@@ -771,26 +1013,94 @@ function renderRecommendations(d) {
   setupRowScrollers(host);
 }
 
-async function refreshWatchStream() {
-  const seq = ++watchState.seq;
+async function loadDirectEmbedStreams() {
+  const baseUrl = getTmdbEmbedApiBase();
+  if (!baseUrl || !watchState.id) return;
+
+  if (watchState.directAbort) watchState.directAbort.abort();
+  const ac = new AbortController();
+  watchState.directAbort = ac;
+
+  watchState.embedApiLoading = true;
+  watchState.embedApiError = "";
+  renderWatchPlayer();
+
   try {
-    const stream = await resolveNextStream({
-      id: watchState.id,
+    const streams = await fetchTmdbEmbedStreams({
+      baseUrl,
       type: watchState.type,
+      tmdbId: watchState.id,
       season: watchState.season,
       episode: watchState.episode,
-      serverIndex: watchState.serverIndex
+      providerId: watchState.embedApiProvider,
+      signal: ac.signal
     });
-    if (seq !== watchState.seq) return;
-    watchState.stream = stream;
-    watchState.isPlaying = stream.mode !== "pending";
+    if (ac.signal.aborted) return;
+    watchState.embedApiLoading = false;
+    watchState.directStreams = streams;
+    if (!streams.length) {
+      watchState.embedApiError = "No direct streams returned for this title from your TMDB-Embed-API instance.";
+    }
     renderWatchPlayer();
-  } catch {
-    if (seq !== watchState.seq) return;
-    watchState.stream = { url: "", mode: "pending", subtitles: [] };
-    watchState.isPlaying = false;
+  } catch (err) {
+    if (ac.signal.aborted) return;
+    watchState.embedApiLoading = false;
+    watchState.embedApiError = err?.message || "Failed to fetch direct streams.";
     renderWatchPlayer();
   }
+}
+
+async function refreshWatchStream() {
+  const seq = ++watchState.seq;
+  watchState.qualities = [];
+  watchState.activeQualityKey = "auto";
+  watchState.activeTrackIndex = 0;
+
+  if (watchState.sourceKind === "direct") {
+    const selected = watchState.directStreams[watchState.activeDirectIndex];
+    if (selected) {
+      watchState.stream = selected;
+      watchState.isPlaying = true;
+      renderWatchPlayer();
+      return;
+    }
+    watchState.sourceKind = "embed";
+  }
+
+  const servers = getNextStreamServers();
+  const firstIndex = Math.min(watchState.serverIndex, servers.length - 1);
+  for (let offset = 0; offset < servers.length; offset += 1) {
+    const serverIndex = (firstIndex + offset) % servers.length;
+    let stream;
+    try {
+      stream = await resolveNextStream({
+        id: watchState.id,
+        type: watchState.type,
+        season: watchState.season,
+        episode: watchState.episode,
+        serverIndex
+      });
+    } catch {
+      if (seq !== watchState.seq) return;
+      continue;
+    }
+
+    if (seq !== watchState.seq) return;
+    if (!stream?.url || stream.mode === "pending") continue;
+
+    watchState.serverIndex = serverIndex;
+    watchState.stream = stream;
+    watchState.isPlaying = true;
+    syncUrlState();
+    renderWatchPlayer();
+    return;
+  }
+
+  if (seq !== watchState.seq) return;
+  watchState.stream = { url: "", mode: "pending", subtitles: [] };
+  watchState.isPlaying = false;
+  renderWatchPlayer();
+  showGlitchToast();
 }
 
 async function loadWatchSeason(seasonNum) {
@@ -799,6 +1109,9 @@ async function loadWatchSeason(seasonNum) {
   watchState.episode = 1;
   watchState.episodeName = "";
   watchState.episodes = [];
+  watchState.directStreams = [];
+  watchState.activeDirectIndex = -1;
+  watchState.sourceKind = "embed";
   watchState.mode = "stream";
   syncUrlState();
   renderWatchPlayer();
@@ -814,6 +1127,9 @@ async function loadWatchSeason(seasonNum) {
     }
     syncUrlState();
     await refreshWatchStream();
+    if (watchState.downloadDrawerOpen && getTmdbEmbedApiBase()) {
+      loadDirectEmbedStreams();
+    }
   } catch {
     if (seq !== watchState.seq) return;
     watchState.episodes = [];
@@ -852,7 +1168,11 @@ function bindWatchEvents() {
   $("#searchForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const val = $("#q").value.trim();
-    window.location.href = val ? `./?q=${encodeURIComponent(val)}` : "./";
+    const navigateToSearch = () => {
+      window.location.href = val ? `./?q=${encodeURIComponent(val)}` : "./";
+    };
+    if (typeof window.closeWithClapperboard === "function") window.closeWithClapperboard(navigateToSearch);
+    else navigateToSearch();
   });
 
   $("#q")?.addEventListener("input", (e) => {
@@ -868,7 +1188,61 @@ function bindWatchEvents() {
     $("#q").focus();
   });
 
+  document.addEventListener("submit", (e) => {
+    if (e.target.id === "tmdbEmbedApiForm") {
+      e.preventDefault();
+      saveTmdbEmbedApiBase($("#tmdbEmbedApiUrlInput")?.value || "");
+      watchState.embedApiProvider = $("#tmdbEmbedProviderSelect")?.value || "all";
+      if (!getTmdbEmbedApiBase()) {
+        watchState.directStreams = [];
+        watchState.embedApiError = "Enter a valid TMDB-Embed-API server URL first.";
+        renderWatchPlayer();
+        return;
+      }
+      loadDirectEmbedStreams();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const menu = $("#sourceMenu");
+    const trigger = $("#topActiveSourceBtn");
+    if (e.key === "Escape") {
+      if (!menu || menu.hidden) return;
+      menu.hidden = true;
+      trigger?.setAttribute("aria-expanded", "false");
+      trigger?.focus();
+      return;
+    }
+
+    const items = menu ? $$("[role='menuitemradio']", menu) : [];
+    if (!menu || !trigger || !items.length) return;
+    if (menu.hidden && document.activeElement === trigger && e.key === "ArrowDown") {
+      e.preventDefault();
+      menu.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      (items.find((item) => item.getAttribute("aria-checked") === "true") || items[0]).focus();
+      return;
+    }
+    if (menu.hidden) return;
+
+    let nextIndex = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") nextIndex = (nextIndex + 1) % items.length;
+    else if (e.key === "ArrowUp") nextIndex = (nextIndex - 1 + items.length) % items.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = items.length - 1;
+    else return;
+    e.preventDefault();
+    items[nextIndex].focus();
+  });
+
   document.addEventListener("click", (e) => {
+    const menu = $("#sourceMenu");
+    const trigger = $("#topActiveSourceBtn");
+    if (menu && !menu.hidden && !e.target.closest(".source-dropdown")) {
+      menu.hidden = true;
+      trigger?.setAttribute("aria-expanded", "false");
+    }
+
     if (e.target.id === "lightsDimmer") {
       setLightsOff(false);
       return;
@@ -876,6 +1250,49 @@ function bindWatchEvents() {
 
     if (e.target.closest("#watchBackBtn")) {
       goBackBrowse();
+      return;
+    }
+
+    const sourceTrigger = e.target.closest("#topActiveSourceBtn");
+    if (sourceTrigger) {
+      const sourceMenu = $("#sourceMenu");
+      const isExpanded = sourceTrigger.getAttribute("aria-expanded") === "true";
+      if (sourceMenu) sourceMenu.hidden = isExpanded;
+      sourceTrigger.setAttribute("aria-expanded", String(!isExpanded));
+      return;
+    }
+
+    if (e.target.closest("#barDownloadBtn")) {
+      watchState.downloadDrawerOpen = !watchState.downloadDrawerOpen;
+      renderWatchPlayer();
+      if (watchState.downloadDrawerOpen) {
+        if (getTmdbEmbedApiBase() && !watchState.directStreams.length && !watchState.embedApiLoading) {
+          loadDirectEmbedStreams();
+        }
+        $("#downloadPanel")?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "nearest" });
+      }
+      return;
+    }
+
+    const playDirectBtn = e.target.closest("[data-play-direct]");
+    if (playDirectBtn) {
+      watchState.sourceKind = "direct";
+      watchState.activeDirectIndex = Number(playDirectBtn.dataset.playDirect);
+      watchState.mode = "stream";
+      syncUrlState();
+      refreshWatchStream();
+      window.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+      return;
+    }
+
+    const copyBtn = e.target.closest("[data-copy-stream]");
+    if (copyBtn) {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(copyBtn.dataset.copyStream).then(() => {
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => { copyBtn.textContent = "Copy HLS Link"; }, 1800);
+        }).catch(() => {});
+      }
       return;
     }
 
@@ -893,6 +1310,7 @@ function bindWatchEvents() {
 
     const srvBtn = e.target.closest("[data-player-server]");
     if (srvBtn) {
+      watchState.sourceKind = "embed";
       watchState.serverIndex = Number(srvBtn.dataset.playerServer);
       watchState.mode = "stream";
       syncUrlState();
@@ -934,25 +1352,37 @@ function bindWatchEvents() {
     if (epBtn && !epBtn.disabled) {
       const epNum = Number(epBtn.dataset.playerEpisode);
       watchState.episode = epNum;
+      watchState.directStreams = [];
+      watchState.activeDirectIndex = -1;
+      watchState.sourceKind = "embed";
       watchState.mode = "stream";
       const found = watchState.episodes.find((ep) => ep.episode_number === epNum);
       watchState.episodeName = found?.name || "";
       syncUrlState();
       refreshWatchStream();
+      if (watchState.downloadDrawerOpen && getTmdbEmbedApiBase()) {
+        loadDirectEmbedStreams();
+      }
       return;
     }
 
     const cardEl = e.target.closest(".card[data-id]");
     if (cardEl && !e.target.closest("a")) {
       const trailerMode = Boolean(e.target.closest('[data-action="trailer"]'));
-      window.location.href = getWatchUrl(cardEl.dataset.id, cardEl.dataset.type || "movie", {
+      const url = getWatchUrl(cardEl.dataset.id, cardEl.dataset.type || "movie", {
         trailer: trailerMode
       });
+      const cardTitle = cardEl.querySelector(".t")?.textContent?.trim() || "";
+      if (typeof window.closeWithClapperboard === "function") {
+        window.closeWithClapperboard(() => { window.location.href = url; }, cardTitle, "full");
+      } else {
+        window.location.href = url;
+      }
     }
   });
 
   document.addEventListener("keydown", (e) => {
-    const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName || "");
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "");
     if (e.key === "Escape" && $("#watchShell")?.classList.contains("is-css-fullscreen")) {
       exitAnyFullscreen($("#watchShell"));
       syncWatchFsUi();
@@ -965,7 +1395,13 @@ function bindWatchEvents() {
       toggleWatchFullscreen();
     } else if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("card")) {
       e.preventDefault();
-      window.location.href = getWatchUrl(e.target.dataset.id, e.target.dataset.type || "movie");
+      const url = getWatchUrl(e.target.dataset.id, e.target.dataset.type || "movie");
+      const cardTitle = e.target.querySelector(".t")?.textContent?.trim() || "";
+      if (typeof window.closeWithClapperboard === "function") {
+        window.closeWithClapperboard(() => { window.location.href = url; }, cardTitle, "full");
+      } else {
+        window.location.href = url;
+      }
     }
   });
 }
@@ -981,6 +1417,7 @@ async function initWatch() {
   const wantTrailer = params.get("trailer") === "1";
 
   watchState.type = type;
+  watchState.downloadDrawerOpen = Boolean(getTmdbEmbedApiBase());
   syncHeaderNav();
 
   if (!rawId) {
@@ -1048,6 +1485,9 @@ async function initWatch() {
     renderWatchDetails(d);
     renderRecommendations(d);
     await refreshWatchStream();
+    if (getTmdbEmbedApiBase()) {
+      loadDirectEmbedStreams();
+    }
   } catch {
     if (seq !== watchState.seq) return;
     $("#watchPlayerArea").innerHTML = `

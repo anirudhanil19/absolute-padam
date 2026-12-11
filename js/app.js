@@ -287,7 +287,7 @@ function renderHeroSlide(index) {
         <span class="hero-meta-line">${metaText}</span>
       </div>
       <div class="hero-actions">
-        <a class="btn" href="${esc(getWatchUrl(m.id, m._type))}" data-action="watch" data-id="${m.id}" data-type="${m._type}">
+        <a class="btn" href="${esc(getWatchUrl(m.id, m._type))}" data-action="watch" data-id="${m.id}" data-type="${m._type}" data-title="${esc(m._title)}">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
           Watch Now
         </a>
@@ -527,6 +527,7 @@ async function search(q) {
     $("#grid").innerHTML = items.length
       ? items.map((item) => card(item)).join("")
       : `<p class="msg" style="padding:36px 0;grid-column:1/-1">No matching titles found. Try another search or switch language to All Languages.</p>`;
+    if (!items.length) showGlitchToast();
   } catch {
     if (seq !== state.searchSeq) return;
     $("#grid").innerHTML = `<p class="msg" style="padding:36px 0;grid-column:1/-1">Search failed. Check your connection and try again.</p>`;
@@ -627,7 +628,7 @@ async function openModal(id, type = "movie", options = {}) {
         ${d.tagline ? `<p class="tagline">${esc(d.tagline)}</p>` : ""}
         <div class="meta">${metaPills}</div>
         <div class="modal-actions">
-          <a class="btn" href="${esc(getWatchUrl(id, type))}" data-action="watch" data-id="${esc(id)}" data-type="${esc(type)}">
+          <a class="btn" href="${esc(getWatchUrl(id, type))}" data-action="watch" data-id="${esc(id)}" data-type="${esc(type)}" data-title="${esc(title)}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             Watch Now
           </a>
@@ -849,8 +850,14 @@ function bindEvents() {
     }
 
     const cardEl = e.target.closest("[data-id]");
-    if (cardEl) {
-      openModal(cardEl.dataset.id, cardEl.dataset.type || "movie");
+    if (cardEl && !e.target.closest("a")) {
+      const watchUrl = getWatchUrl(cardEl.dataset.id, cardEl.dataset.type || "movie");
+      const cardTitle = cardEl.dataset.title || cardEl.querySelector(".t")?.textContent?.trim() || "";
+      if (typeof window.closeWithClapperboard === "function") {
+        window.closeWithClapperboard(() => { window.location.assign(watchUrl); }, cardTitle, "full");
+      } else {
+        window.location.assign(watchUrl);
+      }
       return;
     }
 
@@ -863,7 +870,13 @@ function bindEvents() {
       else toggleLangMenu(false);
     } else if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("card")) {
       e.preventDefault();
-      openModal(e.target.dataset.id, e.target.dataset.type || "movie");
+      const watchUrl = getWatchUrl(e.target.dataset.id, e.target.dataset.type || "movie");
+      const cardTitle = e.target.dataset.title || e.target.querySelector(".t")?.textContent?.trim() || "";
+      if (typeof window.closeWithClapperboard === "function") {
+        window.closeWithClapperboard(() => { window.location.assign(watchUrl); }, cardTitle, "full");
+      } else {
+        window.location.assign(watchUrl);
+      }
     } else if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName || "")) {
       e.preventDefault();
       $("#q").focus();

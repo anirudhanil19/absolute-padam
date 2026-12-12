@@ -151,12 +151,19 @@ function isoDaysAgo(days) {
   return d.toISOString().slice(0, 10);
 }
 
+function getImgSrc(path, size = "w342") {
+  const s = String(path || "");
+  if (!s) return "";
+  return /^https?:\/\//i.test(s) ? s : `${IMG}${size}${s}`;
+}
+
 function getWatchUrl(id, type = "movie", options = {}) {
   const params = new URLSearchParams();
-  params.set("type", type === "tv" ? "tv" : "movie");
+  const safeType = type === "tv" ? "tv" : type === "anime" ? "anime" : "movie";
+  params.set("type", safeType);
   params.set("id", String(id));
-  if (type === "tv" && options.season) params.set("season", String(options.season));
-  if (type === "tv" && options.episode) params.set("episode", String(options.episode));
+  if (safeType === "tv" && options.season) params.set("season", String(options.season));
+  if ((safeType === "tv" || safeType === "anime") && options.episode) params.set("episode", String(options.episode));
   if (options.trailer) params.set("trailer", "1");
   return `watch.html?${params.toString()}`;
 }
@@ -203,7 +210,7 @@ function buildCard(item, options = {}) {
   if (!item.poster_path) return "";
   const rank = options.rank || 0;
   const showTypeBadge = Boolean(options.showTypeBadge && !options.hideTypeBadge);
-  const typeLabel = item._type === "tv" ? "TV" : "Movie";
+  const typeLabel = item._type === "tv" ? "TV" : item._type === "anime" ? "Anime" : "Movie";
   const rating = item.vote_average
     ? `<span class="rate"><span class="rate-star" aria-hidden="true">★</span> ${item.vote_average.toFixed(1)}</span>`
     : "";
@@ -233,7 +240,7 @@ function buildCard(item, options = {}) {
         ${rankMarkup}
         <div class="card-media">
           <div class="card-poster">
-            <img loading="lazy" decoding="async" src="${IMG}w342${item.poster_path}" alt="${esc(item._title)}">
+            <img loading="lazy" decoding="async" src="${esc(getImgSrc(item.poster_path, "w342"))}" alt="${esc(item._title)}">
             ${rating}
             ${releaseBadge}
             <div class="card-overlay">
@@ -949,10 +956,10 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
               </button>`;
           }
           const thumb = s.poster_path
-            ? `<img class="search-suggest-thumb" src="${IMG}w92${esc(s.poster_path)}" alt="">`
+            ? `<img class="search-suggest-thumb" src="${esc(getImgSrc(s.poster_path, "w92"))}" alt="">`
             : `<span class="search-suggest-icon" aria-hidden="true">▶</span>`;
           const metaParts = [
-            s.type === "tv" ? "TV Series" : "Movie",
+            s.type === "tv" ? "TV Series" : s.type === "anime" ? "Anime" : "Movie",
             s.year || "",
             s.rating ? `★ ${Number(s.rating).toFixed(1)}` : "",
             s.watched ? "Watched" : ""
@@ -1036,23 +1043,55 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
       if (localHits.length) renderSuggestions(q, localHits);
 
       try {
-        const d = await tmdb("/search/multi", { query: q, include_adult: false, page: 1 });
+        const activeTab = $("#navTabs .tab.is-active")?.dataset?.tab;
+        let apiHits = [];
+        if (activeTab === "anime" && window.APAnime) {
+          const ani = await window.APAnime.searchAnime(q);
+          apiHits = ani.slice(0, MAX_SUGGESTIONS).map((a) => ({
+            kind: "media",
+            id: a.id,
+            type: "anime",
+            title: a._title,
+            poster_path: a.poster_path || "",
+            year: a._year || "",
+            rating: a.vote_average || 0
+          }));
+        } else {
+          const [tmdbRes, aniRes] = await Promise.allSettled([
+            tmdb("/search/multi", { query: q, include_adult: false, page: 1 }),
+            window.APAnime ? window.APAnime.searchAnime(q) : Promise.resolve([])
+          ]);
+          const tmdbHits = tmdbRes.status === "fulfilled"
+            ? (tmdbRes.value.results || [])
+                .filter((x) => x.media_type === "movie" || x.media_type === "tv")
+                .slice(0, MAX_SUGGESTIONS)
+                .map((x) => {
+                  const norm = normalize(x, x.media_type);
+                  return {
+                    kind: "media",
+                    id: norm.id,
+                    type: norm._type,
+                    title: norm._title,
+                    poster_path: norm.poster_path || "",
+                    year: norm._year || "",
+                    rating: norm.vote_average || 0
+                  };
+                })
+            : [];
+          const aniHits = aniRes.status === "fulfilled"
+            ? (aniRes.value || []).slice(0, 2).map((a) => ({
+                kind: "media",
+                id: a.id,
+                type: "anime",
+                title: a._title,
+                poster_path: a.poster_path || "",
+                year: a._year || "",
+                rating: a.vote_average || 0
+              }))
+            : [];
+          apiHits = [...tmdbHits.slice(0, 4), ...aniHits, ...tmdbHits.slice(4)];
+        }
         if (mySeq !== seq) return;
-        const apiHits = (d.results || [])
-          .filter((x) => x.media_type === "movie" || x.media_type === "tv")
-          .slice(0, MAX_SUGGESTIONS)
-          .map((x) => {
-            const norm = normalize(x, x.media_type);
-            return {
-              kind: "media",
-              id: norm.id,
-              type: norm._type,
-              title: norm._title,
-              poster_path: norm.poster_path || "",
-              year: norm._year || "",
-              rating: norm.vote_average || 0
-            };
-          });
 
         const merged = [];
         const seen = new Set();

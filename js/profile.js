@@ -27,7 +27,7 @@
               episode: item.episode || 1
             });
             const poster = item.poster_path
-              ? `<img loading="lazy" src="${IMG}w342${esc(item.poster_path)}" alt="${esc(item.title)}">`
+              ? `<img loading="lazy" src="${esc(getImgSrc(item.poster_path, "w342"))}" alt="${esc(item.title)}">`
               : `<div class="history-poster-fallback">${esc(item.title)}</div>`;
             const sub = item.type === "tv" && item.season && item.episode
               ? `TV · S${item.season} E${item.episode}`

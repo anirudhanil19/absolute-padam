@@ -37,6 +37,9 @@ const watchState = {
   hlsInstance: null,
   blobUrls: [],
   directAbort: null,
+  hudTimer: 0,
+  idleTimer: 0,
+  shortcutsOpen: false,
   seq: 0
 };
 
@@ -78,6 +81,32 @@ function toggleTitleVote(kind) {
     localStorage.setItem(VOTE_STORAGE_KEY, JSON.stringify(map));
   } catch {}
   syncActionBarUi();
+}
+
+function showPlayerHud(label) {
+  const hud = $("#playerHud");
+  if (!hud || !label) return;
+  window.clearTimeout(watchState.hudTimer);
+  hud.textContent = label;
+  hud.hidden = false;
+  hud.classList.remove("is-visible");
+  void hud.offsetWidth;
+  hud.classList.add("is-visible");
+  watchState.hudTimer = window.setTimeout(() => {
+    hud.classList.remove("is-visible");
+    hud.hidden = true;
+  }, 850);
+}
+
+function toggleShortcutsPopover(force) {
+  watchState.shortcutsOpen = typeof force === "boolean" ? force : !watchState.shortcutsOpen;
+  const pop = $("#shortcutsPopover");
+  const btn = $("#barShortcutsBtn");
+  if (pop) pop.hidden = !watchState.shortcutsOpen;
+  if (btn) {
+    btn.classList.toggle("is-active", watchState.shortcutsOpen);
+    btn.setAttribute("aria-expanded", String(watchState.shortcutsOpen));
+  }
 }
 
 function setLightsOff(enabled) {
@@ -321,17 +350,45 @@ function wireWatchControls(streamSeq) {
   const ccLangBtn = $("#ctrlCCLang");
   const stream = watchState.stream;
 
+  const VOL_ON_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  const VOL_OFF_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
+  const stage = $("#playerStage");
+  const wakeStage = () => {
+    if (!stage) return;
+    stage.classList.remove("is-idle");
+    window.clearTimeout(watchState.idleTimer);
+    if (video && !video.paused) {
+      watchState.idleTimer = window.setTimeout(() => {
+        stage.classList.add("is-idle");
+      }, 2600);
+    }
+  };
+  stage?.addEventListener("mousemove", wakeStage);
+  stage?.addEventListener("pointerdown", wakeStage);
+  wakeStage();
+
   const updatePlayIcons = (playing) => {
     watchState.isPlaying = playing;
     const icon = playing ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
     if (playBtn) playBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${icon}</svg>`;
     if (centerPlay) centerPlay.innerHTML = `<svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${icon}</svg>`;
+    if (playing) wakeStage();
+    else {
+      stage?.classList.remove("is-idle");
+      window.clearTimeout(watchState.idleTimer);
+    }
   };
 
   const togglePlay = () => {
     if (video) {
-      if (video.paused) video.play().catch(() => {});
-      else video.pause();
+      if (video.paused) {
+        video.play().catch(() => {});
+        showPlayerHud("Play");
+      } else {
+        video.pause();
+        showPlayerHud("Paused");
+      }
     } else {
       updatePlayIcons(!watchState.isPlaying);
     }
@@ -340,17 +397,32 @@ function wireWatchControls(streamSeq) {
   if (playBtn) playBtn.addEventListener("click", togglePlay);
   if (centerPlay) centerPlay.addEventListener("click", togglePlay);
 
+  if (video) {
+    video.addEventListener("click", (ev) => {
+      if (ev.detail === 1) togglePlay();
+    });
+    video.addEventListener("dblclick", toggleWatchFullscreen);
+  }
+
   $("#ctrlBack10")?.addEventListener("click", () => {
-    if (video) video.currentTime = Math.max(0, video.currentTime - 10);
+    if (video) {
+      video.currentTime = Math.max(0, video.currentTime - 10);
+      showPlayerHud("-10s");
+    }
   });
   $("#ctrlFwd10")?.addEventListener("click", () => {
-    if (video) video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+    if (video) {
+      video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
+      showPlayerHud("+10s");
+    }
   });
 
   $("#ctrlMute")?.addEventListener("click", () => {
     watchState.isMuted = !watchState.isMuted;
     if (video) video.muted = watchState.isMuted;
-    $("#ctrlMute").textContent = watchState.isMuted || watchState.volume === 0 ? "Muted" : "Vol";
+    const muted = watchState.isMuted || watchState.volume === 0;
+    $("#ctrlMute").innerHTML = muted ? VOL_OFF_ICON : VOL_ON_ICON;
+    showPlayerHud(muted ? "Muted" : `Vol ${Math.round(watchState.volume * 100)}%`);
     if (vol) {
       const displayVol = watchState.isMuted ? 0 : watchState.volume;
       vol.value = String(displayVol);
@@ -368,7 +440,8 @@ function wireWatchControls(streamSeq) {
     }
     vol.style.setProperty("--pct", `${val * 100}%`);
     const muteBtn = $("#ctrlMute");
-    if (muteBtn) muteBtn.textContent = watchState.isMuted ? "Muted" : "Vol";
+    if (muteBtn) muteBtn.innerHTML = watchState.isMuted ? VOL_OFF_ICON : VOL_ON_ICON;
+    showPlayerHud(watchState.isMuted ? "Muted" : `Vol ${Math.round(val * 100)}%`);
   });
 
   $("#ctrlSpeed")?.addEventListener("click", () => {
@@ -377,6 +450,7 @@ function wireWatchControls(streamSeq) {
     watchState.speed = next;
     if (video) video.playbackRate = next;
     $("#ctrlSpeed").textContent = `${next}x`;
+    showPlayerHud(`Speed ${next}x`);
   });
 
   $("#ctrlQuality")?.addEventListener("click", () => {
@@ -638,7 +712,7 @@ function renderWatchPlayer() {
     stageMedia = `<iframe class="player-iframe" src="https://www.youtube-nocookie.com/embed/${esc(activeTrailerKey)}?autoplay=1&rel=0" title="${esc(watchState.title)} — Trailer" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
   } else if (stream.mode === "iframe") {
     stageClass = "has-iframe";
-    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-encrypted-media" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
   } else if (isNativePlayer) {
     stageClass = "has-video";
     const tracks = (stream.subtitles || [])
@@ -680,16 +754,22 @@ function renderWatchPlayer() {
         </div>
         <div class="player-ctrl-row">
           <div class="player-ctrl-left">
-            <button type="button" class="ctrl-btn" id="ctrlPlay" aria-label="Play or pause">
+            <button type="button" class="ctrl-btn" id="ctrlPlay" aria-label="Play or pause (K)" title="Play / Pause (K or Space)">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 ${watchState.isPlaying ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>'}
               </svg>
             </button>
-            <button type="button" class="ctrl-btn" id="ctrlBack10" aria-label="Rewind 10 seconds">-10s</button>
-            <button type="button" class="ctrl-btn" id="ctrlFwd10" aria-label="Forward 10 seconds">+10s</button>
+            <button type="button" class="ctrl-btn" id="ctrlBack10" aria-label="Rewind 10 seconds (J)" title="Rewind 10s (J / Left)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+            <button type="button" class="ctrl-btn" id="ctrlFwd10" aria-label="Forward 10 seconds (L)" title="Forward 10s (L / Right)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
             <div class="player-vol-wrap">
-              <button type="button" class="ctrl-btn" id="ctrlMute" aria-label="Mute or unmute">
-                ${watchState.isMuted || watchState.volume === 0 ? "Muted" : "Vol"}
+              <button type="button" class="ctrl-btn" id="ctrlMute" aria-label="Mute or unmute (M)" title="Mute / Unmute (M)">
+                ${watchState.isMuted || watchState.volume === 0
+                  ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
+                  : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>'}
               </button>
               <input type="range" id="playerVol" class="player-range player-vol" min="0" max="1" step="0.05" value="${watchState.isMuted ? 0 : watchState.volume}" aria-label="Volume" style="--pct:${(watchState.isMuted ? 0 : watchState.volume) * 100}%">
             </div>
@@ -697,11 +777,11 @@ function renderWatchPlayer() {
           </div>
           <div class="player-ctrl-right">
             <button type="button" class="ctrl-btn" id="ctrlQuality" aria-label="Video quality" hidden>Auto</button>
-            <button type="button" class="ctrl-btn player-speed-btn" id="ctrlSpeed" aria-label="Playback speed">${watchState.speed}x</button>
-            <button type="button" class="ctrl-btn ${watchState.ccEnabled ? "is-active" : ""}" id="ctrlCC" aria-label="Subtitles">CC</button>
+            <button type="button" class="ctrl-btn player-speed-btn" id="ctrlSpeed" aria-label="Playback speed (< / >)" title="Playback speed (< / >)">${watchState.speed}x</button>
+            <button type="button" class="ctrl-btn ${watchState.ccEnabled ? "is-active" : ""}" id="ctrlCC" aria-label="Subtitles (C)" title="Subtitles (C)">CC</button>
             <button type="button" class="ctrl-btn" id="ctrlCCLang" aria-label="Cycle subtitle track" hidden>SUB</button>
-            <button type="button" class="ctrl-btn ${watchState.theater ? "is-active" : ""}" id="ctrlTheater" aria-label="Theater mode">Wide</button>
-            <button type="button" class="ctrl-btn" id="ctrlFs" aria-label="Fullscreen">Full</button>
+            <button type="button" class="ctrl-btn ${watchState.theater ? "is-active" : ""}" id="ctrlTheater" aria-label="Wide mode (T)" title="Wide mode (T)">Wide</button>
+            <button type="button" class="ctrl-btn" id="ctrlFs" aria-label="Fullscreen (F)" title="Fullscreen (F)">${FS_ENTER_ICON}</button>
           </div>
         </div>
       </div>`;
@@ -783,6 +863,7 @@ function renderWatchPlayer() {
     </div>
     <div class="player-stage ${stageClass}" id="playerStage">
       ${stageMedia}
+      <div class="player-hud" id="playerHud" aria-live="polite" hidden></div>
       ${controlsHtml}
     </div>
     <div class="player-action-bar" id="playerActionBar" role="toolbar" aria-label="Player actions">
@@ -799,19 +880,45 @@ function renderWatchPlayer() {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span>Download</span>
         </button>
+        <button type="button" class="player-action-btn ${watchState.shortcutsOpen ? "is-active" : ""}" id="barShortcutsBtn" aria-expanded="${watchState.shortcutsOpen ? "true" : "false"}" title="Keyboard shortcuts (?)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+          <span>Shortcuts</span>
+        </button>
       </div>
       <div class="player-action-group is-right">
-        <button type="button" class="player-action-btn" id="lightsOffBtn" aria-pressed="false">
+        <button type="button" class="player-action-btn" id="lightsOffBtn" aria-pressed="false" title="Lights Off (D)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>
           <span data-lights-label>Lights Off</span>
         </button>
-        <button type="button" class="player-action-btn ${watchState.theater ? "is-active" : ""}" id="barTheaterBtn" aria-pressed="${watchState.theater ? "true" : "false"}">
+        <button type="button" class="player-action-btn ${watchState.theater ? "is-active" : ""}" id="barTheaterBtn" aria-pressed="${watchState.theater ? "true" : "false"}" title="Wide Mode (T)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/></svg>
           <span>Wide</span>
         </button>
         <button type="button" class="player-action-btn player-fs-pill" id="barFsBtn" data-player-fs aria-label="Fullscreen (F)" title="Fullscreen (F)">${FS_ENTER_ICON}</button>
       </div>
     </div>
+    <section class="shortcuts-popover" id="shortcutsPopover" aria-label="Keyboard shortcuts" ${watchState.shortcutsOpen ? "" : "hidden"}>
+      <div class="shortcuts-head">
+        <strong>Keyboard Shortcuts</strong>
+        <button type="button" class="shortcuts-close" id="shortcutsCloseBtn" aria-label="Close shortcuts">&times;</button>
+      </div>
+      <div class="shortcuts-grid">
+        <div><kbd>K</kbd> / <kbd>Space</kbd> <span>Play / Pause</span></div>
+        <div><kbd>F</kbd> <span>Fullscreen</span></div>
+        <div><kbd>M</kbd> <span>Mute / Unmute</span></div>
+        <div><kbd>C</kbd> <span>Captions / CC</span></div>
+        <div><kbd>J</kbd> / <kbd>&larr;</kbd> <span>Rewind 10s</span></div>
+        <div><kbd>L</kbd> / <kbd>&rarr;</kbd> <span>Forward 10s</span></div>
+        <div><kbd>&uarr;</kbd> / <kbd>&darr;</kbd> <span>Volume &plusmn;10%</span></div>
+        <div><kbd>0</kbd>–<kbd>9</kbd> <span>Jump to %</span></div>
+        <div><kbd>&lt;</kbd> / <kbd>&gt;</kbd> <span>Playback Speed</span></div>
+        <div><kbd>T</kbd> / <kbd>W</kbd> <span>Wide Mode</span></div>
+        <div><kbd>D</kbd> <span>Lights Off</span></div>
+        <div><kbd>N</kbd> / <kbd>P</kbd> <span>Next / Prev Ep</span></div>
+        <div><kbd>/</kbd> <span>Search</span></div>
+        <div><kbd>?</kbd> <span>Toggle Help</span></div>
+      </div>
+    </section>
     ${renderSourcesAndDownloadsHtml()}
     ${episodesHtml}
   `;
@@ -1262,6 +1369,16 @@ function bindWatchEvents() {
       return;
     }
 
+    if (e.target.closest("#barShortcutsBtn")) {
+      toggleShortcutsPopover();
+      return;
+    }
+
+    if (e.target.closest("#shortcutsCloseBtn")) {
+      toggleShortcutsPopover(false);
+      return;
+    }
+
     if (e.target.closest("#barDownloadBtn")) {
       watchState.downloadDrawerOpen = !watchState.downloadDrawerOpen;
       renderWatchPlayer();
@@ -1383,24 +1500,143 @@ function bindWatchEvents() {
 
   document.addEventListener("keydown", (e) => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "");
-    if (e.key === "Escape" && $("#watchShell")?.classList.contains("is-css-fullscreen")) {
-      exitAnyFullscreen($("#watchShell"));
-      syncWatchFsUi();
-    } else if (e.key === "Escape" && watchState.lightsOff) {
-      setLightsOff(false);
-    } else if (e.key === "/" && !typing) {
+    const mod = e.ctrlKey || e.metaKey || e.altKey;
+
+    if (e.key === "Escape") {
+      if (watchState.shortcutsOpen) {
+        toggleShortcutsPopover(false);
+      } else if ($("#watchShell")?.classList.contains("is-css-fullscreen")) {
+        exitAnyFullscreen($("#watchShell"));
+        syncWatchFsUi();
+      } else if (watchState.lightsOff) {
+        setLightsOff(false);
+      }
+      return;
+    }
+
+    if (typing) return;
+
+    if (e.key === "/") {
       e.preventDefault();
       $("#q")?.focus();
-    } else if ((e.key === "f" || e.key === "F") && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      toggleWatchFullscreen();
-    } else if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("card")) {
+      return;
+    }
+
+    if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("card")) {
       e.preventDefault();
       const url = getWatchUrl(e.target.dataset.id, e.target.dataset.type || "movie");
-      const cardTitle = e.target.querySelector(".t")?.textContent?.trim() || "";
+      const cardTitle = e.target.dataset.title || e.target.querySelector(".t")?.textContent?.trim() || "";
       if (typeof window.closeWithClapperboard === "function") {
         window.closeWithClapperboard(() => { window.location.href = url; }, cardTitle, "full");
       } else {
         window.location.href = url;
+      }
+      return;
+    }
+
+    if (mod) return;
+
+    const k = e.key.toLowerCase();
+    const video = $("#playerVideo");
+
+    if (k === "f") {
+      e.preventDefault();
+      toggleWatchFullscreen();
+      showPlayerHud(getFullscreenElement() || $("#watchShell")?.classList.contains("is-css-fullscreen") ? "Fullscreen" : "Exit Fullscreen");
+    } else if (k === "t" || k === "w") {
+      e.preventDefault();
+      toggleTheaterMode();
+      showPlayerHud(watchState.theater ? "Wide Mode" : "Default Size");
+    } else if (k === "d") {
+      e.preventDefault();
+      setLightsOff(!watchState.lightsOff);
+      showPlayerHud(watchState.lightsOff ? "Lights Off" : "Lights On");
+    } else if (e.key === "?" || k === "h") {
+      e.preventDefault();
+      toggleShortcutsPopover();
+    } else if (k === "k" || (e.key === " " && !e.target.closest("button, a"))) {
+      e.preventDefault();
+      const playBtn = $("#ctrlPlay");
+      if (playBtn) playBtn.click();
+      else showPlayerHud("Play / Pause (K)");
+    } else if (k === "c") {
+      e.preventDefault();
+      const ccBtn = $("#ctrlCC");
+      if (ccBtn) {
+        ccBtn.click();
+        showPlayerHud(watchState.ccEnabled ? "Captions On" : "Captions Off");
+      } else {
+        showPlayerHud("Captions (C)");
+      }
+    } else if (k === "m") {
+      e.preventDefault();
+      const muteBtn = $("#ctrlMute");
+      if (muteBtn) muteBtn.click();
+      else showPlayerHud("Mute (M)");
+    } else if (k === "j" || e.key === "ArrowLeft") {
+      if (video) {
+        e.preventDefault();
+        const step = e.shiftKey ? 30 : 10;
+        video.currentTime = Math.max(0, video.currentTime - step);
+        showPlayerHud(`-${step}s`);
+      }
+    } else if (k === "l" || e.key === "ArrowRight") {
+      if (video) {
+        e.preventDefault();
+        const step = e.shiftKey ? 30 : 10;
+        video.currentTime = Math.min(video.duration || 0, video.currentTime + step);
+        showPlayerHud(`+${step}s`);
+      }
+    } else if (e.key === "ArrowUp" && video) {
+      e.preventDefault();
+      watchState.volume = Math.min(1, Number((watchState.volume + 0.1).toFixed(2)));
+      watchState.isMuted = false;
+      video.volume = watchState.volume;
+      video.muted = false;
+      const vol = $("#playerVol");
+      if (vol) {
+        vol.value = String(watchState.volume);
+        vol.style.setProperty("--pct", `${watchState.volume * 100}%`);
+      }
+      showPlayerHud(`Vol ${Math.round(watchState.volume * 100)}%`);
+    } else if (e.key === "ArrowDown" && video) {
+      e.preventDefault();
+      watchState.volume = Math.max(0, Number((watchState.volume - 0.1).toFixed(2)));
+      watchState.isMuted = watchState.volume === 0;
+      video.volume = watchState.volume;
+      video.muted = watchState.isMuted;
+      const vol = $("#playerVol");
+      if (vol) {
+        vol.value = String(watchState.volume);
+        vol.style.setProperty("--pct", `${watchState.volume * 100}%`);
+      }
+      showPlayerHud(watchState.isMuted ? "Muted" : `Vol ${Math.round(watchState.volume * 100)}%`);
+    } else if (/^[0-9]$/.test(e.key) && video && video.duration) {
+      e.preventDefault();
+      const pct = Number(e.key) * 10;
+      video.currentTime = (pct / 100) * video.duration;
+      showPlayerHud(`${pct}%`);
+    } else if ((e.key === ">" || e.key === "<") && video) {
+      e.preventDefault();
+      const speeds = [0.75, 1, 1.25, 1.5, 2];
+      const curIdx = speeds.indexOf(watchState.speed);
+      const nextIdx = e.key === ">" ? Math.min(speeds.length - 1, curIdx + 1) : Math.max(0, curIdx - 1);
+      watchState.speed = speeds[nextIdx];
+      video.playbackRate = watchState.speed;
+      const speedBtn = $("#ctrlSpeed");
+      if (speedBtn) speedBtn.textContent = `${watchState.speed}x`;
+      showPlayerHud(`Speed ${watchState.speed}x`);
+    } else if (k === "n" && watchState.type === "tv") {
+      const { next } = getAdjacentEpisodes();
+      if (next) {
+        e.preventDefault();
+        $(`[data-player-episode="${next.episode_number}"]`)?.click();
+      }
+    } else if (k === "p" && watchState.type === "tv") {
+      const { prev } = getAdjacentEpisodes();
+      if (prev) {
+        e.preventDefault();
+        $(`[data-player-episode="${prev.episode_number}"]`)?.click();
       }
     }
   });

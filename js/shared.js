@@ -55,6 +55,23 @@ function getLanguageName(code) {
 }
 
 const apiCache = new Map();
+(() => {
+  // Ad-popup & unwanted redirect shield
+  const nativeOpen = typeof window.open === "function" ? window.open.bind(window) : null;
+  if (nativeOpen) {
+    window.open = function (url, target, features) {
+      try {
+        const parsed = new URL(String(url || ""), window.location.href);
+        if (parsed.origin === window.location.origin) {
+          return nativeOpen(url, target, features);
+        }
+      } catch {}
+      // Auto-close / block third-party ad popups and redirects
+      return null;
+    };
+  }
+})();
+
 const reducedMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 async function tmdb(path, params = {}) {

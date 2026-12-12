@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en" class="rtd-html">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Road to Doomsday — Absolute Padam</title>
+  <meta name="description" content="The 5-part Road to Doomsday movie and series timeline on Absolute Padam.">
+  <link rel="icon" type="image/png" href="assets/wolf-logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@700;800&family=Anton&family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Inter:wght@600;700;800&family=Noto+Serif+Malayalam:wght@700;800;900&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css?v=15">
+  <link rel="stylesheet" href="css/road-to-doomsday.css?v=15">
+</head>
+
+<body class="rtd-page">
+  <div id="rtdIntroOverlay" class="rtd-intro-overlay" aria-hidden="true">
+    <canvas id="rtdParticleCanvas" class="rtd-particle-canvas"></canvas>
+    <div class="rtd-emblem-stage">
+      <svg class="rtd-lightning" viewBox="0 0 360 360" fill="none" aria-hidden="true">
+        <path class="rtd-bolt b1" d="M180 12 L162 72 L195 92 L170 150" />
+        <path class="rtd-bolt b2" d="M332 140 L276 156 L290 186 L236 196" />
+        <path class="rtd-bolt b3" d="M28 214 L88 194 L72 162 L128 156" />
+        <path class="rtd-bolt b4" d="M186 348 L206 284 L172 266 L196 210" />
+        <path class="rtd-bolt b5" d="M72 62 L114 106 L96 128 L138 154" />
+        <path class="rtd-bolt b6" d="M294 294 L250 250 L268 228 L226 202" />
+      </svg>
+      <img id="rtdEmblemImg" class="rtd-emblem-img" src="assets/doomsday-emblem.png" alt="">
+    </div>
+  </div>
+
+  <div class="ambient rtd-ambient" aria-hidden="true"></div>
+
+  <header class="nav scrolled" id="navbar">
+    <a class="logo rtd-logo" href="./" id="logoLink">
+      <img class="logo-mark-img rtd-logo-mark" src="assets/doom-a-logo.png" alt="">
+      <span class="logo-wordmark">
+        <span class="logo-en">ABSOLUTE</span>
+        <span class="logo-doom">DOOM</span>
+      </span>
+    </a>
+
+    <form id="searchForm" class="search-wrap" role="search">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input id="q" type="search" placeholder="Search movies &amp; series…" aria-label="Search movies and TV series"
+        autocomplete="off">
+      <button type="button" id="clearSearch" class="search-clear" aria-label="Clear search" hidden>&times;</button>
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+    </form>
+
+    <div class="nav-right">
+      <nav class="tabs" id="navTabs" aria-label="Browse category">
+        <span class="tab-indicator" id="tabIndicator" aria-hidden="true"></span>
+        <a class="tab" href="./">Home</a>
+        <a class="tab" href="./?tab=movies">Movies</a>
+        <a class="tab" href="./?tab=tv">TV Series</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="rtd-main" id="rtdMain">
+    <section class="rtd-hero">
+      <div class="rtd-hero-emblem-wrap">
+        <img src="assets/doomsday-emblem.png" alt="" class="rtd-hero-emblem">
+      </div>
+      <span class="rtd-hero-kicker">5-PART CHRONOLOGICAL ARCHIVE</span>
+      <h1>ROAD TO DOOMSDAY</h1>
+      <div class="rtd-countdown" id="rtdCountdown" aria-label="Countdown to Avengers: Doomsday">
+        <div class="rtd-countdown-label">AVENGERS: DOOMSDAY PREMIERES · DEC 18, 2026</div>
+        <div class="rtd-countdown-grid">
+          <div class="rtd-cd-box"><span id="cdDays">00</span><small>DAYS</small></div>
+          <div class="rtd-cd-box"><span id="cdHours">00</span><small>HRS</small></div>
+          <div class="rtd-cd-box"><span id="cdMins">00</span><small>MINS</small></div>
+          <div class="rtd-cd-box"><span id="cdSecs">00</span><small>SECS</small></div>
+        </div>
+      </div>
+      <p class="rtd-hero-sub">Every essential film and series leading into Avengers: Doomsday, organized across five
+        parts.</p>
+      <nav id="rtdPhaseNav" class="rtd-phase-nav" aria-label="Jump to part"></nav>
+    </section>
+
+    <div id="rtdTimeline" class="rtd-timeline"></div>
+  </main>
+
+  <footer class="rtd-footer">
+    <div class="footer-inner">
+      <p class="footer-brand"><strong>Absolute Padam</strong> – Padam kaanam, baaki pinne nokkaam! 😌🍿</p>
+      <p class="rtd-credit">
+        Movie timeline and part organization inspired by
+        <a href="https://roadtodoomsday.com/" target="_blank" rel="noopener">RoadToDoomsday.com</a>
+
+      </p>
+    </div>
+  </footer>
+
+  <script src="js/config.js?v=15"></script>
+  <script src="js/shared.js?v=15"></script>
+  <script src="js/auth.js?v=15"></script>
+  <script src="js/road-to-doomsday-data.js?v=19"></script>
+  <script src="js/road-to-doomsday.js?v=19"></script>
+</body>
+
+</html>

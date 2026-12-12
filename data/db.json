@@ -1,0 +1,17 @@
+{
+  "users": [
+    {
+      "id": "admin-1",
+      "username": "admin",
+      "passwordHash": "5ffb65a9c2e79da3057788ca2f519a09:b91e5c8722cc2818b54294ad4649e15fc51e0cf2bd6068e981415fe55d03ad434585398f9837a6d6444fa29c63ccee40e12c920c27a7583fe37408c9988f9fe5",
+      "role": "admin",
+      "photo": "",
+      "createdAt": "2026-12-12T16:24:14.132Z",
+      "history": []
+    }
+  ],
+  "sessions": {
+    "92b40843ef4c3756f8f06a64da6a57863fcdd90131f5fe82": "u-617a825e-3d07-4de5-8f71-3374f7a20e35",
+    "44f8113baad2107eead055f7aeb6ed4c3210310eeb5562c7": "admin-1"
+  }
+}

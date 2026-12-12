@@ -220,6 +220,7 @@ function buildCard(item, options = {}) {
     : [item._year, showTypeBadge ? typeLabel : ""].filter(Boolean);
 
   const rankClass = rank ? `is-ranked${rank >= 10 ? " is-rank-10" : ""}` : "";
+  const thanosClass = String(item.id) === "299536" || /^avengers:\s*infinity war$/i.test(String(item._title || "")) ? "is-thanos-card" : "";
   const rankMarkup = rank ? `<span class="rank-num" aria-hidden="true">${rank}</span>` : "";
   const watchHref = esc(getWatchUrl(item.id, item._type));
   const trailerControl = options.trailerAsLink
@@ -227,7 +228,7 @@ function buildCard(item, options = {}) {
     : `<button type="button" class="card-action secondary" data-action="trailer" data-id="${item.id}" data-type="${item._type}">Watch Trailer</button>`;
 
   return `
-    <div class="card ${formattedDate ? "has-release-date" : ""} ${rankClass}" data-id="${item.id}" data-type="${item._type}" data-title="${esc(item._title)}" tabindex="0" role="button" aria-label="${esc(rank ? `#${rank} ${item._title}` : item._title)}">
+    <div class="card ${formattedDate ? "has-release-date" : ""} ${rankClass} ${thanosClass}" data-id="${item.id}" data-type="${item._type}" data-title="${esc(item._title)}" tabindex="0" role="button" aria-label="${esc(rank ? `#${rank} ${item._title}` : item._title)}">
       <div class="card-frame">
         ${rankMarkup}
         <div class="card-media">
@@ -698,6 +699,86 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
 
   window.closeWithClapperboard = closeWithClapperboard;
 
+  let isSnapping = false;
+  function triggerThanosSnap(targetEl, onComplete) {
+    if (typeof onComplete !== "function") return;
+    if (isSnapping || isClosing) return;
+    isSnapping = true;
+    safeSessionRemove("ap_clap_reveal");
+
+    const cardEl = targetEl?.closest?.(".card") || targetEl;
+    if (reducedMotion() || !cardEl || typeof cardEl.getBoundingClientRect !== "function") {
+      if (cardEl) cardEl.classList.add("is-snapping-away");
+      window.setTimeout(onComplete, 320);
+      return;
+    }
+
+    const rect = cardEl.getBoundingClientRect();
+    cardEl.classList.add("is-snapping-away");
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "thanos-dust-canvas";
+    canvas.setAttribute("aria-hidden", "true");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    canvas.width = Math.floor(vw * dpr);
+    canvas.height = Math.floor(vh * dpr);
+    document.body.append(canvas);
+
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.scale(dpr, dpr);
+      const colors = ["#d4a259", "#f59e0b", "#a855f7", "#7c6b58", "#fde68a", "#52525b"];
+      const count = 260;
+      const particles = Array.from({ length: count }, (_, idx) => {
+        const px = rect.left + Math.random() * rect.width;
+        const py = rect.top + Math.random() * rect.height;
+        const nx = (px - rect.left) / Math.max(1, rect.width);
+        return {
+          x: px,
+          y: py,
+          vx: 0.9 + Math.random() * 2.8,
+          vy: -0.6 - Math.random() * 2.1,
+          size: 1.5 + Math.random() * 3.2,
+          delay: (1 - nx) * 950 + (idx % 12) * 35,
+          life: 1400 + Math.random() * 900,
+          color: colors[idx % colors.length]
+        };
+      });
+
+      const start = performance.now();
+      const total = 3000;
+      const tick = (now) => {
+        const elapsed = now - start;
+        ctx.clearRect(0, 0, vw, vh);
+        for (const p of particles) {
+          const t = elapsed - p.delay;
+          if (t <= 0) continue;
+          const prog = Math.min(1, t / p.life);
+          if (prog >= 1) continue;
+          p.x += p.vx * (1 + prog * 1.3);
+          p.y += p.vy * (1 + prog * 0.9) + Math.sin(t * 0.01) * 0.35;
+          ctx.globalAlpha = (1 - prog) * 0.92;
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, p.size, p.size);
+        }
+        ctx.globalAlpha = 1;
+        if (elapsed < total) {
+          window.requestAnimationFrame(tick);
+        }
+      };
+      window.requestAnimationFrame(tick);
+    }
+
+    window.setTimeout(() => {
+      canvas.remove();
+      onComplete();
+    }, 3000);
+  }
+
+  window.triggerThanosSnap = triggerThanosSnap;
+
   if (isWatchPage && !reducedMotion() && safeSessionGet("ap_clap_reveal") === "1") {
     safeSessionRemove("ap_clap_reveal");
     document.body.classList.add("is-clap-reveal");
@@ -756,7 +837,320 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
 
     event.preventDefault();
     const movieTitle = extractTitleFromElement(link);
+    const isInfinityWar = link.closest?.(".is-thanos-card") || destination.searchParams?.get("id") === "299536";
+    if (goingToWatch && isInfinityWar) {
+      triggerThanosSnap(link, () => window.location.assign(destination.href));
+      return;
+    }
     const mode = goingToWatch ? "full" : "quick";
     closeWithClapperboard(() => window.location.assign(destination.href), movieTitle, mode);
   });
+})();
+
+/* Typeahead / Autocomplete / Predictive Search Autosuggestions (max 6) */
+(() => {
+  const RECENT_KEY = "ap_recent_searches_v1";
+  const MAX_SUGGESTIONS = 6;
+
+  function getRecentSearches() {
+    try {
+      const raw = localStorage.getItem(RECENT_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveRecentSearch(q) {
+    const clean = String(q || "").trim();
+    if (clean.length < 2) return;
+    const prev = getRecentSearches().filter((x) => x.toLowerCase() !== clean.toLowerCase());
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify([clean, ...prev].slice(0, 12)));
+    } catch {}
+  }
+
+  function highlightMatch(title, query) {
+    const text = String(title || "");
+    const q = String(query || "").trim();
+    if (!q) return esc(text);
+    const idx = text.toLowerCase().indexOf(q.toLowerCase());
+    if (idx < 0) return esc(text);
+    return `${esc(text.slice(0, idx))}<mark>${esc(text.slice(idx, idx + q.length))}</mark>${esc(text.slice(idx + q.length))}`;
+  }
+
+  function initSearchTypeahead() {
+    const form = $("#searchForm");
+    const input = $("#q");
+    if (!form || !input) return;
+
+    let menu = $("#searchSuggestMenu");
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.id = "searchSuggestMenu";
+      menu.className = "search-suggest";
+      menu.setAttribute("role", "listbox");
+      menu.setAttribute("aria-label", "Search suggestions");
+      menu.hidden = true;
+      form.append(menu);
+    }
+
+    let timer = 0;
+    let seq = 0;
+    let activeIdx = -1;
+    let currentSuggestions = [];
+
+    const closeMenu = () => {
+      activeIdx = -1;
+      menu.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+    };
+
+    const setActiveItem = (idx) => {
+      const rows = $$(".search-suggest-item", menu);
+      if (!rows.length) {
+        activeIdx = -1;
+        return;
+      }
+      activeIdx = ((idx % rows.length) + rows.length) % rows.length;
+      rows.forEach((row, i) => row.classList.toggle("is-active", i === activeIdx));
+    };
+
+    const renderSuggestions = (query, list) => {
+      currentSuggestions = list.slice(0, MAX_SUGGESTIONS);
+      if (!currentSuggestions.length) {
+        closeMenu();
+        return;
+      }
+      activeIdx = -1;
+      menu.innerHTML = currentSuggestions
+        .map((s, idx) => {
+          if (s.kind === "doomsday") {
+            return `
+              <button type="button" class="search-suggest-item is-doomsday" role="option" data-suggest-idx="${idx}">
+                <img class="search-suggest-thumb" src="assets/dr-doom-poster.jpg" alt="">
+                <span class="search-suggest-info">
+                  <span class="search-suggest-title">${highlightMatch(s.title, query)}</span>
+                  <span class="search-suggest-meta">Movie · Dec 17, 2026</span>
+                </span>
+              </button>`;
+          }
+          if (s.kind === "recent") {
+            return `
+              <button type="button" class="search-suggest-item" role="option" data-suggest-idx="${idx}">
+                <span class="search-suggest-icon" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+                </span>
+                <span class="search-suggest-info">
+                  <span class="search-suggest-title">${highlightMatch(s.title, query)}</span>
+                  <span class="search-suggest-meta">Recent search</span>
+                </span>
+              </button>`;
+          }
+          const thumb = s.poster_path
+            ? `<img class="search-suggest-thumb" src="${IMG}w92${esc(s.poster_path)}" alt="">`
+            : `<span class="search-suggest-icon" aria-hidden="true">▶</span>`;
+          const metaParts = [
+            s.type === "tv" ? "TV Series" : "Movie",
+            s.year || "",
+            s.rating ? `★ ${Number(s.rating).toFixed(1)}` : "",
+            s.watched ? "Watched" : ""
+          ].filter(Boolean);
+          return `
+            <button type="button" class="search-suggest-item" role="option" data-suggest-idx="${idx}">
+              ${thumb}
+              <span class="search-suggest-info">
+                <span class="search-suggest-title">${highlightMatch(s.title, query)}</span>
+                <span class="search-suggest-meta">${esc(metaParts.join(" · "))}</span>
+              </span>
+            </button>`;
+        })
+        .join("");
+      menu.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+    };
+
+    const gatherLocalSuggestions = (q) => {
+      const ql = q.toLowerCase();
+      const out = [];
+      const seen = new Set();
+
+      if (/doom/i.test(ql)) {
+        out.push({ kind: "doomsday", title: "Road to Doomsday" });
+      }
+
+      // 1. Past watched history from user profile
+      const user = window.APAuth?.getCurrentUser?.();
+      for (const h of user?.history || []) {
+        if (!h?.title || !h.title.toLowerCase().includes(ql)) continue;
+        const key = `${h.type}:${h.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          kind: "media",
+          id: h.id,
+          type: h.type || "movie",
+          title: h.title,
+          poster_path: h.poster_path || "",
+          year: h.year || "",
+          watched: true
+        });
+      }
+
+      // 2. Recent searches
+      for (const term of getRecentSearches()) {
+        if (!term.toLowerCase().includes(ql)) continue;
+        const key = `recent:${term.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ kind: "recent", title: term });
+      }
+
+      // 3. Visible catalog cards on current page
+      document.querySelectorAll(".card[data-id]").forEach((el) => {
+        if (out.length >= MAX_SUGGESTIONS) return;
+        const title = el.dataset.title || el.querySelector(".t")?.textContent?.trim() || "";
+        if (!title || !title.toLowerCase().includes(ql)) return;
+        const type = el.dataset.type || "movie";
+        const id = el.dataset.id;
+        const key = `${type}:${id}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        const imgSrc = el.querySelector(".card-poster img")?.getAttribute("src") || "";
+        const posterPath = imgSrc.includes(IMG + "w342") ? imgSrc.slice((IMG + "w342").length) : "";
+        out.push({ kind: "media", id, type, title, poster_path: posterPath });
+      });
+
+      return out.slice(0, MAX_SUGGESTIONS);
+    };
+
+    const fetchSuggestions = async (raw) => {
+      const q = raw.trim();
+      if (!q) {
+        closeMenu();
+        return;
+      }
+      const mySeq = ++seq;
+      const localHits = gatherLocalSuggestions(q);
+      if (localHits.length) renderSuggestions(q, localHits);
+
+      try {
+        const d = await tmdb("/search/multi", { query: q, include_adult: false, page: 1 });
+        if (mySeq !== seq) return;
+        const apiHits = (d.results || [])
+          .filter((x) => x.media_type === "movie" || x.media_type === "tv")
+          .slice(0, MAX_SUGGESTIONS)
+          .map((x) => {
+            const norm = normalize(x, x.media_type);
+            return {
+              kind: "media",
+              id: norm.id,
+              type: norm._type,
+              title: norm._title,
+              poster_path: norm.poster_path || "",
+              year: norm._year || "",
+              rating: norm.vote_average || 0
+            };
+          });
+
+        const merged = [];
+        const seen = new Set();
+        for (const item of [...localHits, ...apiHits]) {
+          const key = item.kind === "recent" ? `recent:${item.title.toLowerCase()}` : `${item.type}:${item.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          merged.push(item);
+          if (merged.length >= MAX_SUGGESTIONS) break;
+        }
+        renderSuggestions(q, merged);
+      } catch {
+        if (mySeq !== seq) return;
+        if (!localHits.length) closeMenu();
+      }
+    };
+
+    const selectSuggestion = (item) => {
+      if (!item) return;
+      saveRecentSearch(item.title);
+      closeMenu();
+      if (item.kind === "doomsday") {
+        window.location.assign("road-to-doomsday.html");
+        return;
+      }
+      if (item.kind === "recent") {
+        input.value = item.title;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        return;
+      }
+      const watchUrl = getWatchUrl(item.id, item.type || "movie");
+      if (typeof window.closeWithClapperboard === "function") {
+        window.closeWithClapperboard(() => window.location.assign(watchUrl), item.title, "full");
+      } else {
+        window.location.assign(watchUrl);
+      }
+    };
+
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", "searchSuggestMenu");
+    input.setAttribute("aria-expanded", "false");
+
+    input.addEventListener("input", () => {
+      window.clearTimeout(timer);
+      const val = input.value.trim();
+      if (!val) {
+        closeMenu();
+        return;
+      }
+      timer = window.setTimeout(() => fetchSuggestions(val), 140);
+    });
+
+    input.addEventListener("focus", () => {
+      if (input.value.trim() && currentSuggestions.length) {
+        menu.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+      }
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (menu.hidden) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setActiveItem(activeIdx + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActiveItem(activeIdx - 1);
+      } else if (e.key === "Escape") {
+        closeMenu();
+      } else if (e.key === "Tab" && currentSuggestions.length) {
+        const chosen = currentSuggestions[activeIdx >= 0 ? activeIdx : 0];
+        if (chosen?.title) {
+          input.value = chosen.title;
+          closeMenu();
+        }
+      } else if (e.key === "Enter" && activeIdx >= 0 && currentSuggestions[activeIdx]) {
+        e.preventDefault();
+        selectSuggestion(currentSuggestions[activeIdx]);
+      }
+    });
+
+    form.addEventListener("submit", () => {
+      saveRecentSearch(input.value);
+      closeMenu();
+    });
+
+    menu.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-suggest-idx]");
+      if (!btn) return;
+      const item = currentSuggestions[Number(btn.dataset.suggestIdx)];
+      selectSuggestion(item);
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#searchForm")) closeMenu();
+    });
+  }
+
+  initSearchTypeahead();
 })();

@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#0d3816" stop-opacity="0.9"/>
+      <stop offset="55%" stop-color="#041207" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="1"/>
+    </radialGradient>
+    <linearGradient id="hoodGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0e4a1f"/>
+      <stop offset="50%" stop-color="#051c0b"/>
+      <stop offset="100%" stop-color="#010703"/>
+    </linearGradient>
+    <linearGradient id="metalGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#d4dce0"/>
+      <stop offset="35%" stop-color="#7c878e"/>
+      <stop offset="70%" stop-color="#3a4347"/>
+      <stop offset="100%" stop-color="#191e21"/>
+    </linearGradient>
+    <linearGradient id="metalDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#535c61"/>
+      <stop offset="100%" stop-color="#14181a"/>
+    </linearGradient>
+    <filter id="neonGreen" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="400" height="600" fill="#000000"/>
+  <rect width="400" height="600" fill="url(#bgGlow)"/>
+
+  <!-- Atmospheric energy wisps -->
+  <path d="M40 480 Q120 390 90 270 T140 110" fill="none" stroke="#39ff14" stroke-opacity="0.18" stroke-width="2"/>
+  <path d="M360 470 Q290 360 320 250 T260 95" fill="none" stroke="#008f3d" stroke-opacity="0.24" stroke-width="2"/>
+
+  <!-- Cloak & Shoulders -->
+  <path d="M25 600 L58 370 Q90 315 145 305 L255 305 Q310 315 342 370 L375 600 Z" fill="url(#hoodGrad)" stroke="#17612b" stroke-width="1.5"/>
+  <!-- Cloak Clasps -->
+  <circle cx="118" cy="368" r="16" fill="url(#metalGrad)" stroke="#39ff14" stroke-opacity="0.45" stroke-width="1.5"/>
+  <circle cx="282" cy="368" r="16" fill="url(#metalGrad)" stroke="#39ff14" stroke-opacity="0.45" stroke-width="1.5"/>
+
+  <!-- Hood -->
+  <path d="M88 345 Q74 175 135 102 Q200 44 265 102 Q326 175 312 345 Q268 388 200 392 Q132 388 88 345 Z" fill="url(#hoodGrad)" stroke="#39ff14" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M116 322 Q108 182 152 128 Q200 84 248 128 Q292 182 284 322 Q248 358 200 362 Q152 358 116 322 Z" fill="#030804"/>
+
+  <!-- Iron Mask Faceplate -->
+  <path d="M138 164 Q200 138 262 164 L268 258 Q258 326 200 352 Q142 326 132 258 Z" fill="url(#metalGrad)" stroke="#0d1310" stroke-width="2"/>
+  <!-- Brow Plate & Ridge -->
+  <path d="M138 178 Q200 198 262 178 L256 206 Q200 222 144 206 Z" fill="url(#metalDark)"/>
+  <line x1="200" y1="150" x2="200" y2="350" stroke="#1b2224" stroke-width="2.5" opacity="0.65"/>
+
+  <!-- Glowing Neon Green Eyes -->
+  <path d="M153 215 L186 223 L179 233 L154 227 Z" fill="#39ff14" filter="url(#neonGreen)"/>
+  <path d="M247 215 L214 223 L221 233 L246 227 Z" fill="#39ff14" filter="url(#neonGreen)"/>
+
+  <!-- Mask Mouth Grille & Rivets -->
+  <rect x="172" y="286" width="56" height="32" rx="4" fill="#171c1e" stroke="#424b4f" stroke-width="1.5"/>
+  <line x1="181" y1="288" x2="181" y2="316" stroke="#080a0b" stroke-width="3"/>
+  <line x1="190" y1="288" x2="190" y2="316" stroke="#080a0b" stroke-width="3"/>
+  <line x1="200" y1="288" x2="200" y2="316" stroke="#080a0b" stroke-width="3"/>
+  <line x1="210" y1="288" x2="210" y2="316" stroke="#080a0b" stroke-width="3"/>
+  <line x1="219" y1="288" x2="219" y2="316" stroke="#080a0b" stroke-width="3"/>
+
+  <circle cx="148" cy="176" r="3" fill="#b8c4c8"/>
+  <circle cx="252" cy="176" r="3" fill="#b8c4c8"/>
+  <circle cx="144" cy="254" r="3" fill="#b8c4c8"/>
+  <circle cx="256" cy="254" r="3" fill="#b8c4c8"/>
+
+  <!-- Subtle Neon Rim & Glitch Lines -->
+  <rect x="28" y="138" width="90" height="2" fill="#39ff14" opacity="0.45"/>
+  <rect x="275" y="232" width="85" height="2" fill="#39ff14" opacity="0.38"/>
+  <rect x="65" y="405" width="120" height="1.5" fill="#39ff14" opacity="0.3"/>
+</svg>

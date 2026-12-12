@@ -712,7 +712,7 @@ function renderWatchPlayer() {
     stageMedia = `<iframe class="player-iframe" src="https://www.youtube-nocookie.com/embed/${esc(activeTrailerKey)}?autoplay=1&rel=0" title="${esc(watchState.title)} — Trailer" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
   } else if (stream.mode === "iframe") {
     stageClass = "has-iframe";
-    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-encrypted-media" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
   } else if (isNativePlayer) {
     stageClass = "has-video";
     const tracks = (stream.subtitles || [])
@@ -876,10 +876,6 @@ function renderWatchPlayer() {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>
           <span>Dislike</span>
         </button>
-        <button type="button" class="player-action-btn" id="barDownloadBtn" aria-pressed="false">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span>Download</span>
-        </button>
         <button type="button" class="player-action-btn ${watchState.shortcutsOpen ? "is-active" : ""}" id="barShortcutsBtn" aria-expanded="${watchState.shortcutsOpen ? "true" : "false"}" title="Keyboard shortcuts (?)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
           <span>Shortcuts</span>
@@ -919,7 +915,6 @@ function renderWatchPlayer() {
         <div><kbd>?</kbd> <span>Toggle Help</span></div>
       </div>
     </section>
-    ${renderSourcesAndDownloadsHtml()}
     ${episodesHtml}
   `;
 
@@ -1200,6 +1195,18 @@ async function refreshWatchStream() {
     watchState.isPlaying = true;
     syncUrlState();
     renderWatchPlayer();
+    window.APAuth?.recordViewedTitle?.({
+      id: watchState.id,
+      type: watchState.type,
+      title: watchState.title,
+      poster_path: watchState.details?.poster_path || "",
+      backdrop_path: watchState.backdrop || "",
+      year: watchState.year || "",
+      season: watchState.season,
+      episode: watchState.episode,
+      episodeName: watchState.episodeName || "",
+      server: servers[serverIndex]?.name || "Player"
+    });
     return;
   }
 
@@ -1490,7 +1497,9 @@ function bindWatchEvents() {
         trailer: trailerMode
       });
       const cardTitle = cardEl.querySelector(".t")?.textContent?.trim() || "";
-      if (typeof window.closeWithClapperboard === "function") {
+      if ((cardEl.classList.contains("is-thanos-card") || cardEl.dataset.id === "299536") && typeof window.triggerThanosSnap === "function") {
+        window.triggerThanosSnap(cardEl, () => { window.location.href = url; });
+      } else if (typeof window.closeWithClapperboard === "function") {
         window.closeWithClapperboard(() => { window.location.href = url; }, cardTitle, "full");
       } else {
         window.location.href = url;
@@ -1669,6 +1678,10 @@ async function initWatch() {
   watchState.id = rawId;
   watchState.season = seasonParam;
   watchState.episode = episodeParam;
+
+  const isInfinityWar = type === "movie" && String(rawId) === "299536";
+  document.documentElement.classList.toggle("is-infinity-gold", isInfinityWar);
+  document.body.classList.toggle("is-infinity-gold", isInfinityWar);
 
   const seq = ++watchState.seq;
 

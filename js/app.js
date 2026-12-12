@@ -467,6 +467,173 @@ async function loadCatalog() {
   }
 }
 
+function normalizeSearchStr(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const prev = new Array(n + 1);
+  const curr = new Array(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+function bigramSimilarity(a, b) {
+  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
+  const map = new Map();
+  for (let i = 0; i < a.length - 1; i += 1) {
+    const bg = a.slice(i, i + 2);
+    map.set(bg, (map.get(bg) || 0) + 1);
+  }
+  let hits = 0;
+  for (let i = 0; i < b.length - 1; i += 1) {
+    const bg = b.slice(i, i + 2);
+    const cnt = map.get(bg) || 0;
+    if (cnt > 0) {
+      map.set(bg, cnt - 1);
+      hits += 1;
+    }
+  }
+  return (2 * hits) / (a.length - 1 + (b.length - 1));
+}
+
+function fuzzyTitleScore(rawQuery, rawTitle) {
+  const q = normalizeSearchStr(rawQuery);
+  const t = normalizeSearchStr(rawTitle);
+  if (!q || !t) return 0;
+  if (t === q) return 1.25;
+  if (t.startsWith(q)) return 1.12;
+  if (t.includes(q)) return 1.02;
+
+  const qWords = q.split(" ").filter(Boolean);
+  const tWords = t.split(" ").filter(Boolean);
+  let wordScoreSum = 0;
+
+  for (const qw of qWords) {
+    let best = 0;
+    for (const tw of tWords) {
+      if (tw === qw) {
+        best = 1;
+        break;
+      }
+      if (tw.startsWith(qw) && qw.length >= 3) {
+        best = Math.max(best, 0.92);
+        continue;
+      }
+      const maxLen = Math.max(qw.length, tw.length);
+      const dist = levenshtein(qw, tw);
+      const levSim = 1 - dist / maxLen;
+      const biSim = bigramSimilarity(qw, tw);
+      best = Math.max(best, Math.max(levSim, biSim * 0.95));
+    }
+    wordScoreSum += best;
+  }
+
+  const avgWord = wordScoreSum / qWords.length;
+  const wholeLev = 1 - levenshtein(q, t) / Math.max(q.length, t.length);
+  const wholeBi = bigramSimilarity(q, t);
+  return Math.max(avgWord, wholeLev, wholeBi);
+}
+
+function buildSearchQueryVariants(rawQuery) {
+  const q = normalizeSearchStr(rawQuery);
+  if (!q) return [];
+  const variants = new Set();
+  const collapsed = q.replace(/(.)\1+/g, "$1");
+  if (collapsed && collapsed !== q) variants.add(collapsed);
+
+  const words = q.split(" ").filter((w) => w.length >= 3);
+  if (words.length) {
+    const longest = words.slice().sort((a, b) => b.length - a.length)[0];
+    if (longest.length >= 5) {
+      variants.add(longest.slice(0, longest.length - 1));
+      variants.add(longest.slice(0, Math.max(4, Math.ceil(longest.length * 0.65))));
+    } else if (longest.length >= 4) {
+      variants.add(longest.slice(0, 3));
+    }
+    if (words.length > 1) {
+      variants.add(longest);
+    }
+  }
+  variants.delete(q);
+  return Array.from(variants).slice(0, 4);
+}
+
+function collectKnownCatalogItems() {
+  const seen = new Map();
+  const add = (list) => {
+    for (const it of list || []) {
+      if (it && it.id && it.poster_path) {
+        seen.set(`${it._type}:${it.id}`, it);
+      }
+    }
+  };
+  add(state.heroSlides);
+  document.querySelectorAll("#rows .card[data-id]").forEach((el) => {
+    const id = el.dataset.id;
+    const type = el.dataset.type || "movie";
+    const title = el.dataset.title || el.querySelector(".t")?.textContent?.trim() || "";
+    const imgSrc = el.querySelector(".card-poster img")?.getAttribute("src") || "";
+    const posterPath = imgSrc.includes(IMG + "w342") ? imgSrc.slice((IMG + "w342").length) : "";
+    if (id && title && posterPath && !seen.has(`${type}:${id}`)) {
+      seen.set(`${type}:${id}`, {
+        id: Number(id) || id,
+        _type: type,
+        _title: title,
+        poster_path: posterPath,
+        _year: "",
+        vote_average: 0,
+        popularity: 1
+      });
+    }
+  });
+  return Array.from(seen.values());
+}
+
+function isDoomsdayQuery(q) {
+  return /doom/i.test(String(q || ""));
+}
+
+function buildDoomPromoCard() {
+  return `
+    <a class="card has-release-date is-doom-card" href="road-to-doomsday.html" aria-label="Road to Doomsday">
+      <div class="card-frame">
+        <div class="card-media">
+          <div class="card-poster">
+            <img loading="lazy" decoding="async" src="assets/dr-doom-poster.jpg" alt="Road to Doomsday">
+            <img class="doom-hover-glitch is-a" src="assets/dr-doom-poster.jpg" alt="" aria-hidden="true">
+            <img class="doom-hover-glitch is-b" src="assets/dr-doom-poster.jpg" alt="" aria-hidden="true">
+            <div class="poster-date"><span class="poster-date-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"></rect><path d="M16 2v4M8 2v4M3 10h18"></path></svg><span>Dec 17, 2026</span></span></div>
+            <div class="card-overlay">
+              <span class="card-action primary">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                Watch Now
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="t">Road to Doomsday</span>
+      <span class="sub">Movie</span>
+    </a>`;
+}
+
 /* Search */
 async function search(q) {
   state.query = q;
@@ -499,35 +666,87 @@ async function search(q) {
     const endpoint = state.tab === "movies" ? "/search/movie" : state.tab === "tv" ? "/search/tv" : "/search/multi";
     const fallbackType = state.tab === "tv" ? "tv" : "movie";
 
-    const fetchPage = async (page) => {
-      const d = await tmdb(endpoint, { query: q, include_adult: false, page });
+    const fetchQueryPage = async (queryStr, page = 1) => {
+      const d = await tmdb(endpoint, { query: queryStr, include_adult: false, page });
       return (d.results || [])
         .filter((x) => (endpoint === "/search/multi" ? x.media_type === "movie" || x.media_type === "tv" : true))
         .map((x) => normalize(x, fallbackType))
         .filter((x) => x.poster_path);
     };
 
-    let items = await fetchPage(1);
+    let directItems = await fetchQueryPage(q, 1);
     if (state.lang !== "all") {
-      items = items.filter((x) => x.original_language === state.lang);
-      if (items.length < 8) {
-        const page2 = (await fetchPage(2)).filter((x) => x.original_language === state.lang);
-        items = interleave([items, page2], 24);
+      directItems = directItems.filter((x) => x.original_language === state.lang);
+      if (directItems.length < 8) {
+        const page2 = (await fetchQueryPage(q, 2)).filter((x) => x.original_language === state.lang);
+        directItems = interleave([directItems, page2], 24);
+      }
+    }
+
+    const pool = new Map();
+    for (const item of directItems) {
+      pool.set(`${item._type}:${item.id}`, { item, direct: true });
+    }
+
+    if (directItems.length < 6) {
+      const variants = buildSearchQueryVariants(q);
+      const variantResponses = await Promise.allSettled(
+        variants.map((vq) => fetchQueryPage(vq, 1))
+      );
+      for (const res of variantResponses) {
+        if (res.status !== "fulfilled") continue;
+        for (const item of res.value) {
+          if (state.lang !== "all" && item.original_language !== state.lang) continue;
+          const key = `${item._type}:${item.id}`;
+          if (!pool.has(key)) pool.set(key, { item, direct: false });
+        }
+      }
+
+      for (const item of collectKnownCatalogItems()) {
+        if (state.tab === "movies" && item._type !== "movie") continue;
+        if (state.tab === "tv" && item._type !== "tv") continue;
+        if (state.lang !== "all" && item.original_language && item.original_language !== state.lang) continue;
+        const key = `${item._type}:${item.id}`;
+        if (!pool.has(key)) pool.set(key, { item, direct: false });
       }
     }
 
     if (seq !== state.searchSeq) return;
+
+    const scored = Array.from(pool.values())
+      .map(({ item, direct }) => {
+        const sim = fuzzyTitleScore(q, item._title);
+        const popBoost = Math.min(0.08, Math.log10((item.popularity || 1) + 1) * 0.02);
+        return {
+          item,
+          direct,
+          sim,
+          rankScore: (direct ? 0.35 : 0) + sim + popBoost
+        };
+      })
+      .filter((x) => x.direct || x.sim >= 0.45)
+      .sort((a, b) => b.rankScore - a.rankScore)
+      .slice(0, 28);
+
+    const items = scored.map((x) => x.item);
+    const usedFuzzyFallback = directItems.length === 0 && items.length > 0;
 
     const scopeParts = [
       state.tab === "movies" ? "Movies" : state.tab === "tv" ? "TV Series" : "",
       state.lang !== "all" ? LANGUAGES[state.lang].label : ""
     ].filter(Boolean);
     const scopeSuffix = scopeParts.length ? ` (${scopeParts.join(" · ")})` : "";
-    $("#resultsTitle").textContent = `Results for “${q}”${scopeSuffix}`;
-    $("#grid").innerHTML = items.length
-      ? items.map((item) => card(item)).join("")
+    const doomPromo = isDoomsdayQuery(q) ? buildDoomPromoCard() : "";
+    const regularCards = items.map((item) => card(item)).join("");
+    const hasAnyResults = Boolean(doomPromo || items.length);
+
+    $("#resultsTitle").textContent = usedFuzzyFallback
+      ? `Closest matches for “${q}”${scopeSuffix}`
+      : `Results for “${q}”${scopeSuffix}`;
+    $("#grid").innerHTML = hasAnyResults
+      ? `${doomPromo}${regularCards}`
       : `<p class="msg" style="padding:36px 0;grid-column:1/-1">No matching titles found. Try another search or switch language to All Languages.</p>`;
-    if (!items.length) showGlitchToast();
+    if (!hasAnyResults) showGlitchToast();
   } catch {
     if (seq !== state.searchSeq) return;
     $("#grid").innerHTML = `<p class="msg" style="padding:36px 0;grid-column:1/-1">Search failed. Check your connection and try again.</p>`;
@@ -853,7 +1072,9 @@ function bindEvents() {
     if (cardEl && !e.target.closest("a")) {
       const watchUrl = getWatchUrl(cardEl.dataset.id, cardEl.dataset.type || "movie");
       const cardTitle = cardEl.dataset.title || cardEl.querySelector(".t")?.textContent?.trim() || "";
-      if (typeof window.closeWithClapperboard === "function") {
+      if ((cardEl.classList.contains("is-thanos-card") || cardEl.dataset.id === "299536") && typeof window.triggerThanosSnap === "function") {
+        window.triggerThanosSnap(cardEl, () => { window.location.assign(watchUrl); });
+      } else if (typeof window.closeWithClapperboard === "function") {
         window.closeWithClapperboard(() => { window.location.assign(watchUrl); }, cardTitle, "full");
       } else {
         window.location.assign(watchUrl);
@@ -872,7 +1093,9 @@ function bindEvents() {
       e.preventDefault();
       const watchUrl = getWatchUrl(e.target.dataset.id, e.target.dataset.type || "movie");
       const cardTitle = e.target.dataset.title || e.target.querySelector(".t")?.textContent?.trim() || "";
-      if (typeof window.closeWithClapperboard === "function") {
+      if ((e.target.classList.contains("is-thanos-card") || e.target.dataset.id === "299536") && typeof window.triggerThanosSnap === "function") {
+        window.triggerThanosSnap(e.target, () => { window.location.assign(watchUrl); });
+      } else if (typeof window.closeWithClapperboard === "function") {
         window.closeWithClapperboard(() => { window.location.assign(watchUrl); }, cardTitle, "full");
       } else {
         window.location.assign(watchUrl);

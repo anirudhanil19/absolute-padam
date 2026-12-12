@@ -930,6 +930,12 @@ function closeModal(immediate = false) {
 /* Top-Right Tabs & Language Filter */
 function applyTabUi(nextTab, immediate = false) {
   state.tab = nextTab;
+  const isAnime = nextTab === "anime";
+  document.documentElement.classList.toggle("is-anime-sakura", isAnime);
+  document.body.classList.toggle("is-anime-sakura", isAnime);
+  const langDropdown = $("#langDropdown");
+  if (langDropdown) langDropdown.hidden = isAnime;
+  if (isAnime) toggleLangMenu(false);
   $$(".tab", $("#navTabs")).forEach((btn) => {
     const active = btn.dataset.tab === nextTab;
     btn.classList.toggle("is-active", active);

@@ -88,5 +88,44 @@ const CONFIG = {
         tv: "https://www.nontongo.win/embed/tv/{id}/{season}/{episode}"
       }
     ]
+  },
+
+  // Anime catalog (AniList + Jikan) and streaming sources (Hosted Embeds + ryanwtf7/hianime-api)
+  ANIME: {
+    ANILIST_URL: "https://graphql.anilist.co",
+    JIKAN_URL: "https://api.jikan.moe/v4",
+    HIANIME_API_BASE: "", // Optional self-hosted https://github.com/ryanwtf7/hianime-api URL (e.g. "http://localhost:4000")
+    SOURCES: [
+      {
+        name: "VidNest Anime (Sub)",
+        badge: "AniList · Sub",
+        url: "https://vidnest.fun/anime/{anilistId}/{episode}/sub"
+      },
+      {
+        name: "VidNest Anime (Dub)",
+        badge: "AniList · Dub",
+        url: "https://vidnest.fun/anime/{anilistId}/{episode}/dub"
+      },
+      {
+        name: "VidLink Anime (Sub)",
+        badge: "Multi-Source",
+        url: "https://vidlink.pro/anime/{malId}/{episode}/sub?primaryColor=e50914&secondaryColor=0a0a0d&autoplay=true"
+      },
+      {
+        name: "VidLink Anime (Dub)",
+        badge: "Multi-Source",
+        url: "https://vidlink.pro/anime/{malId}/{episode}/dub?primaryColor=e50914&secondaryColor=0a0a0d&autoplay=true"
+      },
+      {
+        name: "VidSrc Anime",
+        badge: "Mirror",
+        url: "https://vidsrc.icu/embed/anime/{anilistId}/{episode}/0"
+      },
+      {
+        name: "AutoEmbed Anime",
+        badge: "Mirror",
+        url: "https://player.autoembed.cc/embed/anime/{anilistId}/{episode}"
+      }
+    ]
   }
 };

@@ -252,7 +252,7 @@ function renderHeroSlide(index) {
       }
     });
   }
-  const typeLabel = m._type === "tv" ? "TV Series" : "Movie";
+  const typeLabel = m._type === "tv" ? "TV Series" : m._type === "anime" ? "Anime" : "Movie";
   const langLabel = getLanguageName(m.original_language);
   const ratingMarkup = m.vote_average ? `<span class="hero-meta-star" aria-hidden="true">★</span> ${m.vote_average.toFixed(1)}` : "";
   const metaText = [esc(typeLabel), m._year ? esc(m._year) : "", langLabel ? esc(langLabel) : "", ratingMarkup]
@@ -278,7 +278,7 @@ function renderHeroSlide(index) {
 
   heroEl.innerHTML = `
     <div class="hero-bg">
-      <img src="${IMG}w1280${m.backdrop_path}" alt="">
+      <img src="${esc(getImgSrc(m.backdrop_path, "w1280"))}" alt="">
     </div>
     <div class="hero-txt">
       ${titleMarkup}
@@ -407,34 +407,56 @@ async function loadCatalog() {
   renderSkeletons();
 
   try {
-    const activeGenres = GENRES.filter((g) => (state.tab === "tv" ? Boolean(g.tv) : Boolean(g.movie)));
-    const wantTop10Movies = state.tab !== "tv";
-    const wantTop10Tv = state.tab !== "movies";
-    const [trending, popular, comingSoon, top10Movies, top10Tv, ...genreResults] = await Promise.all([
-      fetchTrending(state.tab, state.lang),
-      fetchPopular(state.tab, state.lang),
-      fetchComingSoon(state.tab, state.lang),
-      wantTop10Movies ? fetchTop10("movie", state.lang) : Promise.resolve([]),
-      wantTop10Tv ? fetchTop10("tv", state.lang) : Promise.resolve([]),
-      ...activeGenres.map((g) => fetchGenre(g, state.tab, state.lang))
-    ]);
+    let allRows = [];
+    let heroCandidates = [];
 
-    if (seq !== state.loadSeq) return;
+    if (state.tab === "anime" && window.APAnime) {
+      const ani = await window.APAnime.fetchAnimeCatalog();
+      if (seq !== state.loadSeq) return;
+      allRows = [
+        { id: "trending", title: "Trending Anime", items: ani.trending || [] },
+        { id: "airing", title: "Airing Now", items: ani.airing || [] },
+        { id: "coming-soon", title: "Upcoming Anime", items: ani.upcoming || [] },
+        { id: "top10-anime", title: "Top 10 Anime", items: ani.top10 || [], ranked: true },
+        { id: "popular", title: "All-Time Popular", items: ani.popular || [] },
+        { id: "action", title: "Action & Adventure", items: ani.action || [] },
+        { id: "fantasy", title: "Fantasy", items: ani.fantasy || [] },
+        { id: "scifi", title: "Sci-Fi", items: ani.scifi || [] },
+        { id: "romance", title: "Romance", items: ani.romance || [] },
+        { id: "thriller", title: "Thriller & Mystery", items: ani.thriller || [] }
+      ].filter((r) => r.items.length > 0);
+      heroCandidates = [...(ani.trending || []), ...(ani.popular || [])].filter((x) => x.backdrop_path);
+    } else {
+      const activeGenres = GENRES.filter((g) => (state.tab === "tv" ? Boolean(g.tv) : Boolean(g.movie)));
+      const wantTop10Movies = state.tab !== "tv";
+      const wantTop10Tv = state.tab !== "movies";
+      const [trending, popular, comingSoon, top10Movies, top10Tv, ...genreResults] = await Promise.all([
+        fetchTrending(state.tab, state.lang),
+        fetchPopular(state.tab, state.lang),
+        fetchComingSoon(state.tab, state.lang),
+        wantTop10Movies ? fetchTop10("movie", state.lang) : Promise.resolve([]),
+        wantTop10Tv ? fetchTop10("tv", state.lang) : Promise.resolve([]),
+        ...activeGenres.map((g) => fetchGenre(g, state.tab, state.lang))
+      ]);
 
-    const allRows = [
-      { id: "trending", title: "Trending Now", items: trending },
-      { id: "popular", title: "Popular", items: popular },
-      { id: "coming-soon", title: "Coming Soon", items: comingSoon },
-      ...(wantTop10Movies ? [{ id: "top10-movies", title: "Top 10 Movies Today", items: top10Movies, ranked: true }] : []),
-      ...(wantTop10Tv ? [{ id: "top10-tv", title: "Top 10 TV Series Today", items: top10Tv, ranked: true }] : []),
-      ...activeGenres.map((g, i) => ({
-        id: g.id,
-        title: g.title,
-        items: genreResults[i] || []
-      }))
-    ].filter((r) => r.items.length > 0);
+      if (seq !== state.loadSeq) return;
 
-    const heroCandidates = [...trending, ...popular].filter((x) => x.backdrop_path);
+      allRows = [
+        { id: "trending", title: "Trending Now", items: trending },
+        { id: "popular", title: "Popular", items: popular },
+        { id: "coming-soon", title: "Coming Soon", items: comingSoon },
+        ...(wantTop10Movies ? [{ id: "top10-movies", title: "Top 10 Movies Today", items: top10Movies, ranked: true }] : []),
+        ...(wantTop10Tv ? [{ id: "top10-tv", title: "Top 10 TV Series Today", items: top10Tv, ranked: true }] : []),
+        ...activeGenres.map((g, i) => ({
+          id: g.id,
+          title: g.title,
+          items: genreResults[i] || []
+        }))
+      ].filter((r) => r.items.length > 0);
+
+      heroCandidates = [...trending, ...popular].filter((x) => x.backdrop_path);
+    }
+
     const seenHero = new Set();
     state.heroSlides = heroCandidates.filter((x) => {
       const k = `${x._type}-${x.id}`;
@@ -449,11 +471,15 @@ async function loadCatalog() {
       renderGenreBar(allRows);
       renderRows(allRows);
       if (state.heroSlides.length) {
-        await hydrateHeroLogo(state.heroSlides[0]);
+        if (state.heroSlides[0]._type !== "anime") {
+          await hydrateHeroLogo(state.heroSlides[0]);
+        }
         if (seq !== state.loadSeq || state.query) return;
         renderHeroSlide(0);
         startHeroAutoplay();
-        Promise.allSettled(state.heroSlides.slice(1).map((slide) => hydrateHeroLogo(slide)));
+        Promise.allSettled(
+          state.heroSlides.slice(1).filter((s) => s._type !== "anime").map((slide) => hydrateHeroLogo(slide))
+        );
       } else {
         renderHeroSlide(0);
       }
@@ -663,6 +689,20 @@ async function search(q) {
   $("#grid").innerHTML = Array.from({ length: 8 }, () => `<div class="skeleton-card"></div>`).join("");
 
   try {
+    if (state.tab === "anime" && window.APAnime) {
+      const aniItems = await window.APAnime.searchAnime(q);
+      if (seq !== state.searchSeq) return;
+      const doomPromo = isDoomsdayQuery(q) ? buildDoomPromoCard() : "";
+      const regularCards = aniItems.map((item) => card(item)).join("");
+      const hasAny = Boolean(doomPromo || aniItems.length);
+      $("#resultsTitle").textContent = `Results for “${q}” (Anime)`;
+      $("#grid").innerHTML = hasAny
+        ? `${doomPromo}${regularCards}`
+        : `<p class="msg" style="padding:36px 0;grid-column:1/-1">No matching anime found.</p>`;
+      if (!hasAny) showGlitchToast();
+      return;
+    }
+
     const endpoint = state.tab === "movies" ? "/search/movie" : state.tab === "tv" ? "/search/tv" : "/search/multi";
     const fallbackType = state.tab === "tv" ? "tv" : "movie";
 
@@ -1146,7 +1186,7 @@ function init() {
   const langParam = params.get("lang");
   const queryParam = (params.get("q") || "").trim();
 
-  if (tabParam === "movies" || tabParam === "tv" || tabParam === "home") {
+  if (tabParam === "movies" || tabParam === "tv" || tabParam === "anime" || tabParam === "home") {
     applyTabUi(tabParam, true);
   }
   if (langParam && LANGUAGES[langParam]) {

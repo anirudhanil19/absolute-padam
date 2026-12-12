@@ -1131,6 +1131,76 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
       }
     };
 
+    let backdrop = $("#searchOverlayBackdrop");
+    if (!backdrop) {
+      backdrop = document.createElement("div");
+      backdrop.id = "searchOverlayBackdrop";
+      backdrop.className = "search-overlay-backdrop";
+      backdrop.setAttribute("aria-hidden", "true");
+      backdrop.hidden = true;
+      document.body.appendChild(backdrop);
+    }
+
+    let overlayClose = $("#searchOverlayClose");
+    if (!overlayClose) {
+      overlayClose = document.createElement("button");
+      overlayClose.type = "button";
+      overlayClose.id = "searchOverlayClose";
+      overlayClose.className = "search-overlay-close";
+      overlayClose.setAttribute("aria-label", "Close search");
+      overlayClose.innerHTML = "&times;";
+      overlayClose.hidden = true;
+      form.appendChild(overlayClose);
+    }
+
+    const isMobileViewport = () =>
+      typeof window.matchMedia === "function" && window.matchMedia("(max-width: 720px)").matches;
+
+    const openSearchOverlay = () => {
+      if (!isMobileViewport()) return;
+      document.documentElement.classList.add("is-search-overlay-open");
+      document.body.classList.add("is-search-overlay-open", "lock");
+      backdrop.hidden = false;
+      overlayClose.hidden = false;
+      requestAnimationFrame(() => {
+        backdrop.classList.add("is-visible");
+        form.classList.add("is-overlay-expanded");
+      });
+      if (input.value.trim()) {
+        fetchSuggestions(input.value.trim());
+      }
+    };
+
+    const closeSearchOverlay = () => {
+      document.documentElement.classList.remove("is-search-overlay-open");
+      document.body.classList.remove("is-search-overlay-open", "lock");
+      backdrop.classList.remove("is-visible");
+      form.classList.remove("is-overlay-expanded");
+      backdrop.hidden = true;
+      overlayClose.hidden = true;
+      closeMenu();
+    };
+
+    form.addEventListener("click", (e) => {
+      if (e.target.closest("#searchOverlayClose") || e.target.closest("#clearSearch") || e.target.closest("#searchSuggestMenu")) return;
+      if (isMobileViewport() && !document.body.classList.contains("is-search-overlay-open")) {
+        openSearchOverlay();
+        input.focus();
+      }
+    });
+
+    overlayClose.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSearchOverlay();
+      input.blur();
+    });
+
+    backdrop.addEventListener("click", () => {
+      closeSearchOverlay();
+      input.blur();
+    });
+
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", "searchSuggestMenu");
     input.setAttribute("aria-expanded", "false");
@@ -1146,6 +1216,9 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
     });
 
     input.addEventListener("focus", () => {
+      if (isMobileViewport()) {
+        openSearchOverlay();
+      }
       if (input.value.trim() && currentSuggestions.length) {
         menu.hidden = false;
         input.setAttribute("aria-expanded", "true");
@@ -1153,6 +1226,11 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
     });
 
     input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeSearchOverlay();
+        input.blur();
+        return;
+      }
       if (menu.hidden) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -1160,8 +1238,6 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setActiveItem(activeIdx - 1);
-      } else if (e.key === "Escape") {
-        closeMenu();
       } else if (e.key === "Tab" && currentSuggestions.length) {
         const chosen = currentSuggestions[activeIdx >= 0 ? activeIdx : 0];
         if (chosen?.title) {
@@ -1170,19 +1246,21 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
         }
       } else if (e.key === "Enter" && activeIdx >= 0 && currentSuggestions[activeIdx]) {
         e.preventDefault();
+        closeSearchOverlay();
         selectSuggestion(currentSuggestions[activeIdx]);
       }
     });
 
     form.addEventListener("submit", () => {
       saveRecentSearch(input.value);
-      closeMenu();
+      closeSearchOverlay();
     });
 
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-suggest-idx]");
       if (!btn) return;
       const item = currentSuggestions[Number(btn.dataset.suggestIdx)];
+      closeSearchOverlay();
       selectSuggestion(item);
     });
 

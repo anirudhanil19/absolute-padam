@@ -961,9 +961,14 @@ function toggleLangMenu(forceOpen) {
   const trigger = $("#langTrigger");
   const menu = $("#langMenu");
   const open = typeof forceOpen === "boolean" ? forceOpen : menu.hidden;
+  const searchInput = $("#langSearchInput");
 
   trigger.setAttribute("aria-expanded", open ? "true" : "false");
   if (open) {
+    if (searchInput) {
+      searchInput.value = "";
+      $$(".lang-option", menu).forEach((o) => { o.hidden = false; });
+    }
     menu.hidden = false;
     menu.classList.remove("is-open");
     void menu.offsetWidth;
@@ -1022,8 +1027,20 @@ function bindEvents() {
   });
 
   $("#langMenu").addEventListener("click", (e) => {
+    if (e.target.closest("#langSearchInput")) {
+      e.stopPropagation();
+      return;
+    }
     const opt = e.target.closest(".lang-option");
     if (opt) setLanguage(opt.dataset.lang);
+  });
+
+  $("#langSearchInput")?.addEventListener("input", (e) => {
+    const q = (e.target.value || "").trim().toLowerCase();
+    $$(".lang-option", $("#langMenu")).forEach((opt) => {
+      const txt = opt.textContent.toLowerCase();
+      opt.hidden = Boolean(q) && !txt.includes(q);
+    });
   });
 
   $("#langDropdown").addEventListener("keydown", (e) => {

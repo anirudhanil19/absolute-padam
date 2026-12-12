@@ -454,6 +454,10 @@ body.is-anime-sakura .logo-wordmark {
   z-index: 1;
   border: 0;
   background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 7px 16px;
   border-radius: 999px;
   font-size: 0.88rem;
@@ -464,6 +468,19 @@ body.is-anime-sakura .logo-wordmark {
   cursor: pointer;
   white-space: nowrap;
   transition: color 0.22s ease, transform 0.3s var(--spring-bounce);
+}
+
+.tab-ico {
+  display: none;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.tab-ico svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .tab:hover {
@@ -546,17 +563,72 @@ body.is-anime-sakura .logo-wordmark {
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
-  min-width: 210px;
+  min-width: 232px;
   list-style: none;
-  padding: 6px;
-  border-radius: 16px;
-  background: rgba(17, 20, 32, 0.94);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  padding: 8px;
+  border-radius: 18px;
+  background: rgba(12, 14, 22, 0.92);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
   border: 1px solid var(--line-bright);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.56);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.65), 0 0 24px rgba(229, 9, 20, 0.14);
   transform-origin: top right;
   z-index: 60;
+}
+
+.lang-menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 4px 6px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lang-menu-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.lang-search-input {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  outline: none;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.lang-search-input:focus {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.lang-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lang-check {
+  width: 14px;
+  height: 14px;
+  color: var(--accent-bright);
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.lang-option.is-selected .lang-check {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .lang-menu[hidden] {
@@ -3146,43 +3218,53 @@ footer {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 9px 8px;
+    gap: 10px 8px;
     padding: max(10px, env(safe-area-inset-top)) var(--pad) 10px;
   }
 
   .nav::after {
     content: "";
-    order: 3;
+    order: 4;
     flex-basis: 100%;
     height: 0;
   }
 
   .logo {
     order: 1;
-    gap: 7px;
+    gap: 6px;
     flex-shrink: 0;
   }
 
   .logo-mark-img {
-    height: 28px;
+    height: 26px;
     margin-block: -2px;
   }
 
   .logo-en {
-    font-size: 0.9rem;
-    letter-spacing: 0.04em;
+    font-size: 0.86rem;
+    letter-spacing: 0.03em;
   }
 
   .logo-ml {
-    font-size: 1.06rem;
+    font-size: 1.02rem;
   }
 
   .search-wrap {
     order: 2;
-    flex: 1 1 96px;
+    flex: 1 1 80px;
     min-width: 0;
     max-width: none;
     margin-inline: 0;
+    border-radius: 999px;
+    background: linear-gradient(135deg, rgba(229, 9, 20, 0.14), rgba(10, 12, 18, 0.72));
+    border: 1px solid rgba(229, 9, 20, 0.62);
+    box-shadow: 0 0 18px rgba(229, 9, 20, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  body.is-anime-sakura .search-wrap {
+    background: linear-gradient(135deg, rgba(255, 95, 162, 0.16), rgba(10, 12, 18, 0.72));
+    border-color: rgba(255, 95, 162, 0.68);
+    box-shadow: 0 0 18px rgba(255, 95, 162, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
 
   .search-wrap:focus-within {
@@ -3191,14 +3273,24 @@ footer {
   }
 
   .search-icon {
-    left: 11px;
-    width: 14px;
-    height: 14px;
+    left: 6px;
+    width: 26px;
+    height: 26px;
+    padding: 5px;
+    border-radius: 50%;
+    border: 1px solid rgba(229, 9, 20, 0.68);
+    background: rgba(229, 9, 20, 0.12);
+    color: #ffffff;
+  }
+
+  body.is-anime-sakura .search-icon {
+    border-color: rgba(255, 95, 162, 0.72);
+    background: rgba(255, 95, 162, 0.14);
   }
 
   #q {
-    padding: 8px 28px 8px 32px;
-    font-size: 15px;
+    padding: 8px 26px 8px 38px;
+    font-size: 14px;
   }
 
   .search-kbd {
@@ -3209,42 +3301,168 @@ footer {
     display: contents;
   }
 
-  .nav-account {
+  .lang-dropdown {
     order: 3;
     flex-shrink: 0;
   }
 
-  .tabs {
-    order: 4;
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
+  .lang-trigger {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+    border: 1.5px solid rgba(229, 9, 20, 0.85);
+    background: rgba(12, 12, 16, 0.74);
+    box-shadow: 0 0 14px rgba(229, 9, 20, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
 
-  .tabs::-webkit-scrollbar {
+  .lang-current,
+  .lang-chevron {
     display: none;
   }
 
-  .tab {
-    padding: 6px 10px;
-    font-size: 0.78rem;
-    white-space: nowrap;
+  .lang-globe {
+    width: 17px;
+    height: 17px;
+  }
+
+  .nav-account {
+    order: 4;
     flex-shrink: 0;
   }
 
-  .lang-dropdown {
+  .tabs {
     order: 5;
-    flex-shrink: 0;
-    margin-left: auto;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 4px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(10, 12, 18, 0.78);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    overflow: hidden;
   }
 
-  .lang-trigger {
-    padding: 6px 9px;
-    font-size: 0.78rem;
+  .tab {
+    padding: 8px 4px;
+    font-size: 0.76rem;
+    font-weight: 700;
     gap: 5px;
     white-space: nowrap;
+  }
+
+  .tab:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 22%;
+    bottom: 22%;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.14);
+    transition: opacity 0.2s ease;
+  }
+
+  .tab.is-active::after {
+    opacity: 0;
+  }
+
+  .tab-ico {
+    display: inline-flex;
+    width: 14px;
+    height: 14px;
+  }
+
+  /* Full-Screen Frosted-Glass Search Overlay */
+  .search-overlay-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 95;
+    background: rgba(4, 5, 9, 0.78);
+    backdrop-filter: blur(26px) saturate(165%);
+    -webkit-backdrop-filter: blur(26px) saturate(165%);
+    opacity: 0;
+    transition: opacity 0.28s var(--ease-fluent);
+  }
+
+  .search-overlay-backdrop[hidden] {
+    display: none;
+  }
+
+  .search-overlay-backdrop.is-visible {
+    opacity: 1;
+  }
+
+  body.is-search-overlay-open #searchForm.is-overlay-expanded {
+    position: fixed;
+    top: max(16px, env(safe-area-inset-top));
+    left: 16px;
+    right: 16px;
+    z-index: 100;
+    width: auto;
+    animation: searchOverlayIn 0.28s var(--ease-fluent) forwards;
+  }
+
+  body.is-search-overlay-open #searchForm.is-overlay-expanded #q {
+    padding: 11px 68px 11px 44px;
+    font-size: 16px;
+  }
+
+  body.is-search-overlay-open #searchForm.is-overlay-expanded .search-icon {
+    left: 8px;
+    width: 28px;
+    height: 28px;
+  }
+
+  .search-overlay-close {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    font-size: 1.05rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.2s ease, transform 0.2s ease;
+  }
+
+  .search-overlay-close[hidden] {
+    display: none;
+  }
+
+  body.is-search-overlay-open #searchForm.is-overlay-expanded .search-clear {
+    right: 42px;
+  }
+
+  body.is-search-overlay-open #searchSuggestMenu {
+    max-height: calc(100svh - 110px);
+    overflow-y: auto;
+    margin-top: 10px;
+    border-radius: 18px;
+    background: rgba(12, 14, 22, 0.9);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+  }
+
+  @keyframes searchOverlayIn {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, -10px, 0) scale(0.95);
+    }
+    100% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(1);
+    }
   }
 
   .hero {

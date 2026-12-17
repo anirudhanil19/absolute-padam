@@ -3318,20 +3318,28 @@ footer {
   .tabs {
     order: 5;
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
     padding: 4px;
     border-radius: 999px;
     border: 1px solid rgba(255, 255, 255, 0.14);
     background: rgba(10, 12, 18, 0.78);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
   }
 
   .tab {
-    padding: 8px 4px;
-    font-size: 0.76rem;
+    flex: 1 0 auto;
+    padding: 8px 10px;
+    font-size: 0.74rem;
     font-weight: 700;
     gap: 5px;
     white-space: nowrap;

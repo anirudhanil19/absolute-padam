@@ -328,6 +328,147 @@ function renderGenreBar(renderedRows) {
     .join("");
 }
 
+function discoverRouteUrl(route) {
+  if (window.location.protocol === "file:") {
+    return `discover.html?route=${encodeURIComponent(route)}`;
+  }
+  return route;
+}
+
+function buildCategoriesSection() {
+  const cats = window.APDiscoverData?.MAIN_CATEGORIES || [];
+  if (!cats.length) return "";
+  return `
+    <section class="home-discover-section" id="home-categories" aria-label="Categories">
+      <div class="row-head">
+        <div>
+          <h2 class="row-title">
+            <span class="row-bar" aria-hidden="true"></span>
+            <span>Categories</span>
+          </h2>
+          <p class="home-discover-sub">Explore streaming platforms, cinematic universes, animation, documentaries, genres, and world cinema.</p>
+        </div>
+        <a class="pill-btn" href="${esc(discoverRouteUrl("/categories"))}">View All</a>
+      </div>
+      <div class="disc-cat-grid">
+        ${cats.map((c) => `
+          <a class="disc-cat-card" href="${esc(discoverRouteUrl(c.route))}" style="--card-accent:${esc(c.accent)}; --card-grad:${c.gradient}">
+            <img class="disc-cat-bg" src="${esc(getImgSrc(c.backdrop, "w780"))}" alt="" loading="lazy">
+            <div class="disc-cat-scrim"></div>
+            <div class="disc-cat-body">
+              <h3>${esc(c.title)}</h3>
+              <p>${esc(c.subtitle)}</p>
+              <span class="disc-cat-cta">Explore &rsaquo;</span>
+            </div>
+          </a>`).join("")}
+      </div>
+    </section>`;
+}
+
+function buildCollectionsSection() {
+  const featured = [
+    { slug: "mind-bending", title: "Mind-Bending Movies", desc: "Fractured realities, dream architectures, and puzzles that reward a second watch.", accent: "#818cf8", grad: "linear-gradient(135deg, #09152b 0%, #1e1b4b 55%, #06070d 100%)" },
+    { slug: "rainy-night-cinema", title: "Rainy Night Cinema", desc: "Moody, atmospheric neo-noirs and slow-burn mysteries made for late-night rain.", accent: "#38bdf8", grad: "linear-gradient(135deg, #0b192c 0%, #102a43 55%, #07090e 100%)" },
+    { slug: "survival-stories", title: "Survival Stories", desc: "Against impossible odds in frozen peaks, open oceans, and hostile frontiers.", accent: "#2dd4bf", grad: "linear-gradient(135deg, #0c1f24 0%, #163b42 55%, #070a0b 100%)" },
+    { slug: "hidden-gems", title: "Hidden Gems", desc: "Overlooked standouts and word-of-mouth favorites worth seeking out.", accent: "#10b981", grad: "linear-gradient(135deg, #0f241f 0%, #193d34 55%, #070b0a 100%)" }
+  ];
+  return `
+    <section class="home-discover-section" id="home-collections" aria-label="Curated Collections">
+      <div class="row-head">
+        <div>
+          <h2 class="row-title">
+            <span class="row-bar" aria-hidden="true"></span>
+            <span>Curated Collections</span>
+          </h2>
+          <p class="home-discover-sub">Editorially grouped by mood, storytelling craft, and late-night discovery.</p>
+        </div>
+        <a class="pill-btn" href="${esc(discoverRouteUrl("/collections"))}">All 24 Collections</a>
+      </div>
+      <div class="disc-collections-editorial">
+        ${featured.map((c) => `
+          <a class="disc-editorial-card" href="${esc(discoverRouteUrl(`/collections/${c.slug}`))}" style="--card-accent:${esc(c.accent)}; --card-grad:${c.grad}">
+            <span class="disc-hub-kicker">Curated Collection</span>
+            <h3>${esc(c.title)}</h3>
+            <p>${esc(c.desc)}</p>
+          </a>`).join("")}
+      </div>
+    </section>`;
+}
+
+function buildTimelinesSection() {
+  const timelines = [
+    { slug: "marvel", name: "Marvel Cinematic Universe", desc: "Phases 1 to 5 in release order and chronological story order.", accent: "#e50914" },
+    { slug: "x-men", name: "X-Men Universe", desc: "Original Fox trilogy, Days of Future Past split, Wolverine, and Deadpool.", accent: "#f59e0b" },
+    { slug: "star-wars", name: "Star Wars Saga", desc: "From The Phantom Menace to The Rise of Skywalker and The Mandalorian.", accent: "#eab308" },
+    { slug: "dc", name: "DC Universe", desc: "DCEU chronology and standalone Elseworlds chapters.", accent: "#38bdf8" }
+  ];
+  return `
+    <section class="home-discover-section" id="home-timelines" aria-label="Cinematic Timelines">
+      <div class="row-head">
+        <div>
+          <h2 class="row-title">
+            <span class="row-bar" aria-hidden="true"></span>
+            <span>Cinematic Timelines</span>
+          </h2>
+          <p class="home-discover-sub">Follow interconnected universes in release order or chronological story order.</p>
+        </div>
+        <a class="pill-btn" href="${esc(discoverRouteUrl("/timelines"))}">All Timelines</a>
+      </div>
+      <div class="disc-hub-grid">
+        ${timelines.map((t) => `
+          <a class="disc-hub-card" href="${esc(discoverRouteUrl(`/timelines/${t.slug}`))}" style="--card-accent:${esc(t.accent)}">
+            <span class="disc-hub-kicker">Interactive Timeline</span>
+            <h3>${esc(t.name)}</h3>
+            <p>${esc(t.desc)}</p>
+          </a>`).join("")}
+      </div>
+    </section>`;
+}
+
+function buildPeopleSectionShell() {
+  const people = window.APDiscoverData?.FEATURED_PEOPLE || [];
+  if (!people.length) return "";
+  return `
+    <section class="home-discover-section" id="home-people" aria-label="People">
+      <div class="row-head">
+        <div>
+          <h2 class="row-title">
+            <span class="row-bar" aria-hidden="true"></span>
+            <span>People</span>
+          </h2>
+          <p class="home-discover-sub">Explore directors, actors, and writers behind iconic cinema.</p>
+        </div>
+        <a class="pill-btn" href="${esc(discoverRouteUrl("/people"))}">Explore People</a>
+      </div>
+      <div class="people-grid" id="homePeopleGrid">
+        ${people.slice(0, 8).map((p) => `
+          <a class="person-card" href="${esc(discoverRouteUrl(`/people/${p.slug}`))}" data-person-id="${p.id}">
+            <div class="person-photo"><span class="person-initial">${esc(p.name[0])}</span></div>
+            <strong class="person-name">${esc(p.name)}</strong>
+            <span class="person-role">${esc(p.role)}</span>
+          </a>`).join("")}
+      </div>
+    </section>`;
+}
+
+async function hydrateHomePeoplePortraits() {
+  const grid = $("#homePeopleGrid");
+  if (!grid) return;
+  const cards = $$("[data-person-id]", grid);
+  await Promise.allSettled(
+    cards.map(async (el) => {
+      const id = el.dataset.personId;
+      const p = await tmdb(`/person/${id}`).catch(() => null);
+      if (p?.profile_path) {
+        const box = el.querySelector(".person-photo");
+        if (box) {
+          box.innerHTML = `<img loading="lazy" src="${esc(getImgSrc(p.profile_path, "w342"))}" alt="${esc(p.name)}">`;
+        }
+      }
+    })
+  );
+}
+
 function renderRows(renderedRows) {
   const langTag = state.lang === "all" ? "" : LANGUAGES[state.lang].label;
   const tabTag = state.tab === "movies" ? "Movies" : state.tab === "tv" ? "TV Series" : "";
@@ -338,8 +479,11 @@ function renderRows(renderedRows) {
     return;
   }
 
-  $("#rows").innerHTML = renderedRows
-    .map((row) => `
+  const showHomeDiscover = state.tab === "home" && !state.query;
+  const tvAnchorIdx = renderedRows.findIndex((r) => r.id === "top10-tv");
+  const insertAfterIdx = tvAnchorIdx >= 0 ? tvAnchorIdx : Math.min(2, renderedRows.length - 1);
+
+  const renderRowHtml = (row) => `
       <section class="row" id="row-${row.id}">
         <div class="row-head">
           <h2 class="row-title">
@@ -364,10 +508,19 @@ function renderRows(renderedRows) {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
           </button>
         </div>
-      </section>
-    `)
-    .join("");
+      </section>`;
 
+  $("#rows").innerHTML = renderedRows
+    .map((row, idx) => {
+      let html = renderRowHtml(row);
+      if (showHomeDiscover && idx === insertAfterIdx) {
+        html += buildCategoriesSection();
+      }
+      return html;
+    })
+    .join("") + (showHomeDiscover ? buildCollectionsSection() + buildPeopleSectionShell() + buildTimelinesSection() : "");
+
+  if (showHomeDiscover) hydrateHomePeoplePortraits();
   setupRowScrollers($("#rows"));
   observeRowsForGenreBar();
 }

@@ -284,9 +284,30 @@ async function handleApi(req, res, urlObj) {
   return sendJson(res, 404, { error: "API route not found." });
 }
 
+const DISCOVER_ROUTES = [
+  "/categories",
+  "/platforms",
+  "/universes",
+  "/studios",
+  "/animation",
+  "/documentaries",
+  "/genres",
+  "/international",
+  "/classics",
+  "/upcoming",
+  "/collections",
+  "/people",
+  "/timelines"
+];
+
+function isDiscoverRoute(pathname) {
+  return DISCOVER_ROUTES.some((prefix) => pathname === prefix || pathname.startsWith(prefix + "/"));
+}
+
 function serveStatic(req, res, urlObj) {
   let reqPath = decodeURIComponent(urlObj.pathname);
   if (reqPath === "/") reqPath = "/index.html";
+  if (isDiscoverRoute(reqPath)) reqPath = "/discover.html";
   const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, "");
   const fullPath = path.join(ROOT, safePath);
 

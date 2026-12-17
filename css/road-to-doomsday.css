@@ -510,3 +510,51 @@ body.rtd-page .search-suggest-title mark {
     to { opacity: 0; }
   }
 }
+
+.rtd-countdown.is-in-theaters {
+  max-width: 260px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  margin: 18px auto 24px;
+}
+
+.rtd-doomsday-feature-card {
+  width: 240px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+}
+
+.rtd-doomsday-feature-card .card-frame {
+  border-radius: var(--r);
+  border: 1.5px solid rgba(255, 245, 214, 0.85);
+  box-shadow:
+    0 0 22px rgba(255, 255, 255, 0.42),
+    0 0 48px rgba(212, 175, 55, 0.52),
+    0 20px 44px rgba(0, 0, 0, 0.8);
+  transition: transform 0.3s var(--ease-fluent), box-shadow 0.3s ease;
+}
+
+.rtd-doomsday-feature-card:hover .card-frame {
+  transform: translateY(-4px) scale(1.02);
+  box-shadow:
+    0 0 30px rgba(255, 255, 255, 0.62),
+    0 0 64px rgba(245, 208, 97, 0.72),
+    0 24px 52px rgba(0, 0, 0, 0.85);
+}
+
+.rtd-doomsday-feature-card .t {
+  margin-top: 12px;
+  font-size: 1.06rem;
+  font-weight: 800;
+  color: #fff8e1;
+  text-shadow: 0 0 14px rgba(212, 175, 55, 0.45);
+}
+
+.rtd-doomsday-feature-card .sub {
+  color: #f3d27a;
+}

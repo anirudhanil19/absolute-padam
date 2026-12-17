@@ -4,17 +4,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <base href="/">
+  <script>if (!/\.html$/i.test(location.pathname) && location.pathname !== "/") { document.write('<base href="/">'); }</script>
   <title>Discover — Absolute Padam</title>
   <meta name="description"
-    content="Explore streaming platforms, cinematic universes, animation, documentaries, genres, international cinema, curated collections, people, and timelines on Absolute Padam.">
+    content="Explore streaming platforms, cinematic universes, animation, documentaries, genres, international cinema, and timelines on Absolute Padam.">
   <link rel="icon" type="image/png" href="assets/wolf-logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link
     href="https://fonts.googleapis.com/css2?family=Anek+Malayalam:wght@700;800&family=Anton&family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,700;1,9..40,400&family=Noto+Serif+Malayalam:wght@700;800;900&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=29">
+  <link rel="stylesheet" href="css/style.css?v=30">
 </head>
 
 <body class="discover-page">
@@ -44,10 +44,8 @@
     <div class="nav-right">
       <nav class="tabs" id="navTabs" aria-label="Browse sections">
         <a class="tab" href="./">Home</a>
-        <a class="tab" href="/categories" data-discover-link="/categories">Categories</a>
-        <a class="tab" href="/collections" data-discover-link="/collections">Collections</a>
-        <a class="tab" href="/people" data-discover-link="/people">People</a>
-        <a class="tab" href="/timelines" data-discover-link="/timelines">Timelines</a>
+        <a class="tab" href="discover.html?route=%2Fcategories" data-discover-link="/categories">Categories</a>
+        <a class="tab" href="discover.html?route=%2Ftimelines" data-discover-link="/timelines">Timelines</a>
       </nav>
     </div>
   </header>
@@ -72,8 +70,8 @@
   <script src="js/anime.js?v=20"></script>
   <script src="js/shared.js?v=21"></script>
   <script src="js/auth.js?v=21"></script>
-  <script src="js/discover-data.js?v=1"></script>
-  <script src="js/discover.js?v=1"></script>
+  <script src="js/discover-data.js?v=6"></script>
+  <script src="js/discover.js?v=5"></script>
 </body>
 
 </html>

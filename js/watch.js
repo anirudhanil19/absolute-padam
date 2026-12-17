@@ -1147,6 +1147,9 @@ function renderWatchDetails(d) {
         </div>
         <div class="watch-sidebar-actions">
           <button type="button" class="btn-ghost watch-share-btn" id="watchShareBtn">Copy Watch Link</button>
+          ${document.body.classList.contains("is-god-emperor-doom")
+            ? `<a class="btn rtd-back-btn" href="road-to-doomsday.html">Road to Doomsday</a>`
+            : ""}
         </div>
       </aside>
       <div class="watch-info-col">
@@ -1797,6 +1800,52 @@ async function initWatch() {
   document.documentElement.classList.toggle("is-anime-sakura", isAnime);
   document.body.classList.toggle("is-anime-sakura", isAnime);
 
+  const wantDoomTheme = params.get("doom") === "1" || (type === "movie" && String(rawId) === "1003596");
+  if (wantDoomTheme) {
+    document.documentElement.classList.add("is-god-emperor-doom");
+    document.body.classList.add("is-god-emperor-doom");
+    const logoLink = $("#logoLink");
+    if (logoLink) {
+      logoLink.classList.add("rtd-logo");
+      logoLink.innerHTML = `<img class="doom-wordmark-img" src="assets/absolute-doom-wordmark.png" alt="Absolute Doom">`;
+    }
+    const fav = document.querySelector('link[rel="icon"]');
+    if (fav) fav.setAttribute("href", "assets/doom-a-logo.png");
+
+    let doomExitPending = false;
+    document.addEventListener("click", (ev) => {
+      if (doomExitPending) return;
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return;
+      const link = ev.target.closest("a[href]");
+      if (!link) return;
+      const href = link.getAttribute("href") || "";
+      if (!href || href.startsWith("#") || href.startsWith("javascript:") || link.target === "_blank") return;
+      let targetUrl;
+      try {
+        targetUrl = new URL(link.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (targetUrl.origin === window.location.origin && targetUrl.href === window.location.href) return;
+
+      ev.preventDefault();
+      doomExitPending = true;
+      const overlay = document.createElement("div");
+      overlay.className = "doom-return-overlay";
+      overlay.setAttribute("role", "status");
+      overlay.setAttribute("aria-live", "polite");
+      overlay.innerHTML = `
+        <p class="doom-return-text">
+          <span class="doom-glitch" data-text="GOD EMPEROR DOOM">GOD EMPEROR DOOM</span>
+          will return in Avengers : Secret Wars
+        </p>`;
+      document.body.append(overlay);
+      window.setTimeout(() => {
+        window.location.href = link.href;
+      }, 2000);
+    });
+  }
+
   const seq = ++watchState.seq;
 
   try {
@@ -1809,8 +1858,19 @@ async function initWatch() {
         });
     if (seq !== watchState.seq) return;
 
-    const ytVids = (d.videos?.results || []).filter((v) => v.site === "YouTube");
-    const trailer = ytVids.find((v) => v.type === "Trailer") || ytVids.find((v) => v.type === "Teaser") || ytVids[0];
+    const ytVids = (d.videos?.results || [])
+      .filter((v) => v.site === "YouTube")
+      .sort((a, b) => {
+        const langScore = (v) => (v.iso_639_1 === "en" ? 2 : v.iso_639_1 === d.original_language ? 1 : 0);
+        const typeScore = (v) => (v.type === "Trailer" ? 2 : v.type === "Teaser" ? 1 : 0);
+        return (langScore(b) - langScore(a)) || (typeScore(b) - typeScore(a)) || ((b.official ? 1 : 0) - (a.official ? 1 : 0));
+      });
+    const trailer =
+      ytVids.find((v) => v.iso_639_1 === "en" && v.type === "Trailer") ||
+      ytVids.find((v) => v.iso_639_1 === "en" && v.type === "Teaser") ||
+      ytVids.find((v) => v.type === "Trailer") ||
+      ytVids.find((v) => v.type === "Teaser") ||
+      ytVids[0];
 
     watchState.details = d;
     watchState.title = d.title || d.name || "Untitled";

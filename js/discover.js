@@ -2,6 +2,7 @@
 (() => {
   const DATA = window.APDiscoverData;
   const root = $("#discoverRoot");
+  const card = (item, options = {}) => buildCard(item, { ...options, trailerAsLink: true });
   let routeSeq = 0;
 
   function getRoutePath() {
@@ -15,13 +16,12 @@
 
   function navigate(path) {
     const clean = path.startsWith("/") ? path : `/${path}`;
-    const canPush = window.location.protocol === "http:" || window.location.protocol === "https:";
-    if (canPush && window.location.pathname !== "/discover.html") {
-      history.pushState({ path: clean }, "", clean);
-    } else {
-      const url = new URL(window.location.href);
+    const url = new URL(window.location.href);
+    if (url.pathname.endsWith("discover.html") || window.location.protocol === "file:") {
       url.searchParams.set("route", clean);
       history.pushState({ path: clean }, "", url.toString());
+    } else {
+      history.pushState({ path: clean }, "", clean);
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
     renderRoute();
@@ -29,10 +29,7 @@
 
   function routeHref(path) {
     const clean = path.startsWith("/") ? path : `/${path}`;
-    if (window.location.pathname === "/discover.html") {
-      return `discover.html?route=${encodeURIComponent(clean)}`;
-    }
-    return clean;
+    return `discover.html?route=${encodeURIComponent(clean)}`;
   }
 
   function sbConfig() {
@@ -208,9 +205,8 @@
     root.innerHTML = `
       ${renderHero({
         crumbs: [{ label: "Categories" }],
-        badge: "Discovery Ecosystem",
         title: "Explore by Category",
-        subtitle: "Browse streaming platforms, interconnected cinematic universes, animation studios, documentaries, genres, world cinema, and curated collections."
+        subtitle: "Browse streaming platforms, interconnected cinematic universes, animation studios, documentaries, genres, and world cinema."
       })}
       <div class="disc-container">
         <div class="disc-cat-grid">
@@ -344,6 +340,7 @@
     const uni = DATA.UNIVERSES.find((u) => u.slug === slug);
     if (!uni) return viewNotFound();
     if (uni.slug === "marvel") return viewMarvelHub(uni);
+    if (uni.slug === "dc") return viewDcHub(uni);
 
     document.title = `${uni.name} — Absolute Padam`;
     renderSkeletonView(`Loading ${uni.name}...`);
@@ -383,6 +380,96 @@
     bindClientFilterEvents(() => combined);
   }
 
+  /* ── Special DC Discovery Hub ─────────────────────────────────────────── */
+  async function viewDcHub(uni) {
+    document.title = "DC Universe Hub — Absolute Padam";
+    renderSkeletonView("Loading DC Universe Hub...");
+    const seq = ++routeSeq;
+    const sp = uni.specialSections;
+
+    const hydrateBucket = async (bucket) => {
+      const [m, t, q] = await Promise.all([
+        hydrateMediaList((bucket.movieIds || []).map((id) => ({ media_id: id, media_type: "movie" }))),
+        hydrateMediaList((bucket.tvIds || []).map((id) => ({ media_id: id, media_type: "tv" }))),
+        Promise.all(
+          (bucket.queries || []).map(async (entry) => {
+            try {
+              const res = await tmdb(`/search/${entry.type}`, { query: entry.query });
+              const hit = (res.results || []).find((x) => x.poster_path);
+              return hit ? normalize(hit, entry.type) : null;
+            } catch {
+              return null;
+            }
+          })
+        ).then((arr) => arr.filter(Boolean))
+      ]);
+      const seen = new Set();
+      return [...m, ...t, ...q].filter((x) => {
+        const k = `${x._type}:${x.id}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+    };
+
+    const [dcuList, dceuList, elseworldsList, arrowverseList] = await Promise.all([
+      hydrateBucket(sp.dcu),
+      hydrateBucket(sp.dceu),
+      hydrateBucket(sp.elseworlds),
+      hydrateBucket(sp.arrowverse)
+    ]);
+    if (seq !== routeSeq) return;
+
+    let activeTab = "dcu";
+    const renderDcBody = () => {
+      const host = $("#dcTabHost");
+      if (!host) return;
+      if (activeTab === "dcu") {
+        host.innerHTML = renderRowSection("DC Universe (DCU) — Chapter One: Gods and Monsters", dcuList);
+      } else if (activeTab === "dceu") {
+        host.innerHTML = renderRowSection("DC Extended Universe (DCEU)", dceuList);
+      } else if (activeTab === "elseworlds") {
+        host.innerHTML = renderRowSection("DC Elseworlds", elseworldsList);
+      } else {
+        host.innerHTML = renderRowSection("Arrowverse — CW Multiverse", arrowverseList);
+      }
+    };
+
+    root.innerHTML = `
+      ${renderHero({
+        crumbs: [
+          { label: "Categories", href: "/categories" },
+          { label: "Cinematic Universes & Studios", href: "/universes" },
+          { label: "DC Universe" }
+        ],
+        badge: "DC Discovery Hub",
+        title: "DC Universe",
+        subtitle: uni.tagline,
+        gradient: uni.gradient,
+        accent: uni.accent,
+        backdrop: uni.backdrop,
+        actionsHtml: `<a class="btn" href="${esc(routeHref("/timelines/dc"))}" data-discover-link="/timelines/dc">Open DC Timeline</a>`
+      })}
+      <div class="disc-container">
+        <div class="disc-tabs" role="tablist" id="dcTabs">
+          <button type="button" class="disc-tab is-active" data-dc-tab="dcu">DC Universe (DCU)</button>
+          <button type="button" class="disc-tab" data-dc-tab="dceu">DC Extended Universe (DCEU)</button>
+          <button type="button" class="disc-tab" data-dc-tab="elseworlds">DC Elseworlds</button>
+          <button type="button" class="disc-tab" data-dc-tab="arrowverse">Arrowverse</button>
+        </div>
+        <div id="dcTabHost"></div>
+      </div>`;
+
+    renderDcBody();
+    $("#dcTabs")?.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-dc-tab]");
+      if (!tab) return;
+      activeTab = tab.dataset.dcTab;
+      $$("#dcTabs .disc-tab").forEach((b) => b.classList.toggle("is-active", b === tab));
+      renderDcBody();
+    });
+  }
+
   /* ── Special Marvel Discovery Hub ─────────────────────────────────────── */
   async function viewMarvelHub(uni) {
     document.title = "Marvel Discovery Hub — Absolute Padam";
@@ -390,9 +477,24 @@
     const seq = ++routeSeq;
     const sp = uni.specialSections;
 
-    const [mcuMovies, mcuSeries, netflixMarvel, otherMarvel, tlEntries] = await Promise.all([
+    const [mcuMovies, mcuSeries, phase6Series, netflixMarvel, otherMarvel, tlEntries] = await Promise.all([
       hydrateMediaList(sp.mcuMovies.map((id) => ({ media_id: id, media_type: "movie" }))),
       hydrateMediaList(sp.mcuSeries.map((id) => ({ media_id: id, media_type: "tv" }))),
+      Promise.all(
+        (sp.phase6Queries || []).map(async (q) => {
+          try {
+            const res = await tmdb(`/search/${q.type}`, { query: q.query });
+            const hit = (res.results || []).find((x) => x.poster_path) || (res.results || [])[0];
+            if (!hit || !hit.poster_path) return null;
+            return {
+              ...normalize(hit, q.type),
+              _tl: { phase: "Phase 6", release_order: 100, chrono_order: 100 }
+            };
+          } catch {
+            return null;
+          }
+        })
+      ).then((arr) => arr.filter(Boolean)),
       hydrateMediaList(sp.netflixMarvel.map((id) => ({ media_id: id, media_type: "tv" }))),
       hydrateMediaList(sp.otherMarvel.map((id) => ({ media_id: id, media_type: "movie" }))),
       sbSelect("ap_timeline_entries", "timeline_slug=eq.marvel&order=chrono_order.asc")
@@ -422,9 +524,9 @@
       const host = $("#marvelTabHost");
       if (!host) return;
       if (activeSection === "mcu") {
-        let mcuList = [...mcuMovies, ...mcuSeries].map((it) => ({
+        let mcuList = [...mcuMovies, ...mcuSeries, ...phase6Series].map((it) => ({
           ...it,
-          _tl: phaseMap.get(`${it._type}:${it.id}`) || null
+          _tl: it._tl || phaseMap.get(`${it._type}:${it.id}`) || null
         }));
         if (mcuPhase !== "all") {
           mcuList = mcuList.filter((it) => it._tl?.phase === mcuPhase);
@@ -434,7 +536,7 @@
         } else {
           mcuList.sort((a, b) => (a._tl?.release_order || 999) - (b._tl?.release_order || 999));
         }
-        const phases = ["all", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5"];
+        const phases = ["all", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6"];
         host.innerHTML = `
           <div class="disc-subbar">
             <div class="disc-pills">
@@ -1339,8 +1441,6 @@
     if (section === "international") return viewInternational(slug);
     if (section === "classics") return viewClassics();
     if (section === "upcoming") return viewUpcoming();
-    if (section === "collections") return viewCollections(slug);
-    if (section === "people") return viewPeople(slug);
     if (section === "timelines") return viewTimelines(slug);
     return viewNotFound();
   }
@@ -1353,13 +1453,17 @@
       return;
     }
     const tlCard = e.target.closest("[data-open-modal-id]");
-    if (tlCard && typeof openModal === "function") {
+    if (tlCard) {
       e.preventDefault();
-      openModal(tlCard.dataset.openModalId, tlCard.dataset.openModalType || "movie");
+      window.location.href = getWatchUrl(tlCard.dataset.openModalId, tlCard.dataset.openModalType || "movie");
+      return;
+    }
+    const mediaCard = e.target.closest(".card[data-id]");
+    if (mediaCard && !e.target.closest("a")) {
+      window.location.href = getWatchUrl(mediaCard.dataset.id, mediaCard.dataset.type || "movie");
     }
   });
 
   window.addEventListener("popstate", renderRoute);
-  if (typeof setupModalEvents === "function") setupModalEvents();
   renderRoute();
 })();

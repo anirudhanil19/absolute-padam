@@ -329,40 +329,205 @@ function renderGenreBar(renderedRows) {
 }
 
 function discoverRouteUrl(route) {
-  if (window.location.protocol === "file:") {
-    return `discover.html?route=${encodeURIComponent(route)}`;
+  return `discover.html?route=${encodeURIComponent(route)}`;
+}
+
+function buildDiscoveryPosterCard({ href, title, sub, logoPath, simpleIcon, hydrateType, hydrateId, shortLogo, accent, gradient, categoryIcon }) {
+  const initialSrc = simpleIcon
+    ? `https://cdn.simpleicons.org/${encodeURIComponent(simpleIcon)}/ffffff`
+    : logoPath
+    ? getImgSrc(logoPath, "w300")
+    : "";
+
+  const logoHtml = categoryIcon
+    ? `<div class="disc-poster-logo is-icon">${categoryIcon}</div>`
+    : `<div class="disc-poster-logo" style="--card-accent:${esc(accent || "#e50914")}">
+        ${initialSrc
+          ? `<img loading="lazy" src="${esc(initialSrc)}" alt="${esc(title)}" data-logo-img onerror="this.style.display='none';this.nextElementSibling.hidden=false">`
+          : ""}
+        <span class="disc-poster-wordmark" ${initialSrc ? "hidden" : ""}>${esc(shortLogo || title)}</span>
+      </div>`;
+
+  return `
+    <a class="card disc-poster-card" href="${esc(href)}" ${hydrateType && hydrateId ? `data-hydrate-type="${esc(hydrateType)}" data-hydrate-id="${esc(hydrateId)}"` : ""} aria-label="${esc(title)}">
+      <div class="card-frame">
+        <div class="card-media">
+          <div class="card-poster" style="background:${gradient || "linear-gradient(160deg, #171720 0%, #09090d 100%)"}">
+            ${logoHtml}
+            <div class="card-overlay">
+              <span class="card-action primary">Explore</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <span class="t">${esc(title)}</span>
+      ${sub ? `<span class="sub">${esc(sub)}</span>` : ""}
+    </a>`;
+}
+
+function renderScrollerRow(id, title, viewAllHref, viewAllLabel, cardsHtml) {
+  return `
+    <section class="row" id="${esc(id)}" aria-label="${esc(title)}">
+      <div class="row-head">
+        <h2 class="row-title">
+          <span class="row-bar" aria-hidden="true"></span>
+          <span>${esc(title)}</span>
+        </h2>
+        ${viewAllHref ? `<a class="pill-btn" href="${esc(viewAllHref)}">${esc(viewAllLabel || "View All")}</a>` : ""}
+      </div>
+      <div class="row-track">
+        <button type="button" class="row-arrow prev is-disabled" data-row-scroll="-1" aria-label="Scroll left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div class="scroller">
+          ${cardsHtml}
+        </div>
+        <button type="button" class="row-arrow next" data-row-scroll="1" aria-label="Scroll right">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+    </section>`;
+}
+
+const PLATFORM_SIMPLE_ICONS = {
+  netflix: "netflix",
+  "prime-video": "primevideo",
+  "disney-plus": "disneyplus",
+  "apple-tv": "appletv",
+  "hbo-max": "hbo",
+  "paramount-plus": "paramountplus",
+  hulu: "hulu"
+};
+
+const CATEGORY_ICONS = {
+  animation: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.91 5.81a2 2 0 0 1-1.28 1.28L3 12l5.81 1.91a2 2 0 0 1 1.28 1.28L12 21l1.91-5.81a2 2 0 0 1 1.28-1.28L21 12l-5.81-1.91a2 2 0 0 1-1.28-1.28L12 3Z"/></svg>',
+  documentaries: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>',
+  genres: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+  international: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z"/></svg>',
+  classics: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+  upcoming: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>'
+};
+
+async function hydrateDiscoveryLogos() {
+  const container = $("#rows");
+  if (!container) return;
+
+  // 1. Hydrate TMDB watch provider logos for Streaming Platforms
+  const providerEls = $$('[data-hydrate-type="provider"]', container);
+  if (providerEls.length) {
+    Promise.all([
+      tmdb("/watch/providers/movie", { watch_region: "IN" }).catch(() => ({ results: [] })),
+      tmdb("/watch/providers/movie", { watch_region: "US" }).catch(() => ({ results: [] }))
+    ]).then(([inRes, usRes]) => {
+      const map = new Map();
+      for (const p of [...(inRes.results || []), ...(usRes.results || [])]) {
+        if (p.provider_id && p.logo_path && !map.has(String(p.provider_id))) {
+          map.set(String(p.provider_id), p.logo_path);
+        }
+      }
+      providerEls.forEach((el) => {
+        const lp = map.get(el.dataset.hydrateId);
+        if (!lp) return;
+        const img = el.querySelector("[data-logo-img]");
+        const wm = el.querySelector(".disc-poster-wordmark");
+        if (img) {
+          img.src = getImgSrc(lp, "w300");
+          img.style.display = "";
+          if (wm) wm.hidden = true;
+        }
+      });
+    });
   }
-  return route;
+
+  // 2. Hydrate TMDB company & franchise logos for Universes & Studios
+  const companyEls = $$('[data-hydrate-type="company"], [data-hydrate-type="movie-logo"]', container);
+  await Promise.allSettled(
+    companyEls.map(async (el) => {
+      const type = el.dataset.hydrateType;
+      const id = el.dataset.hydrateId;
+      let logoPath = "";
+      if (type === "company") {
+        const c = await tmdb(`/company/${id}`).catch(() => null);
+        logoPath = c?.logo_path || "";
+      } else if (type === "movie-logo") {
+        const imgs = await tmdb(`/movie/${id}/images`).catch(() => null);
+        logoPath = pickBestLogo(imgs?.logos, { original_language: "en" }, "en") || "";
+      }
+      if (!logoPath) return;
+      const img = el.querySelector("[data-logo-img]");
+      const wm = el.querySelector(".disc-poster-wordmark");
+      if (img) {
+        img.src = getImgSrc(logoPath, "w300");
+        img.style.display = "";
+        img.classList.add("is-tmdb-logo");
+        if (wm) wm.hidden = true;
+      }
+    })
+  );
 }
 
 function buildCategoriesSection() {
-  const cats = window.APDiscoverData?.MAIN_CATEGORIES || [];
-  if (!cats.length) return "";
-  return `
-    <section class="home-discover-section" id="home-categories" aria-label="Categories">
-      <div class="row-head">
-        <div>
-          <h2 class="row-title">
-            <span class="row-bar" aria-hidden="true"></span>
-            <span>Categories</span>
-          </h2>
-          <p class="home-discover-sub">Explore streaming platforms, cinematic universes, animation, documentaries, genres, and world cinema.</p>
-        </div>
-        <a class="pill-btn" href="${esc(discoverRouteUrl("/categories"))}">View All</a>
-      </div>
-      <div class="disc-cat-grid">
-        ${cats.map((c) => `
-          <a class="disc-cat-card" href="${esc(discoverRouteUrl(c.route))}" style="--card-accent:${esc(c.accent)}; --card-grad:${c.gradient}">
-            <img class="disc-cat-bg" src="${esc(getImgSrc(c.backdrop, "w780"))}" alt="" loading="lazy">
-            <div class="disc-cat-scrim"></div>
-            <div class="disc-cat-body">
-              <h3>${esc(c.title)}</h3>
-              <p>${esc(c.subtitle)}</p>
-              <span class="disc-cat-cta">Explore &rsaquo;</span>
-            </div>
-          </a>`).join("")}
-      </div>
-    </section>`;
+  const data = window.APDiscoverData;
+  if (!data) return "";
+  const platforms = data.PLATFORMS || [];
+  const universes = data.UNIVERSES || [];
+  const studios = data.STUDIOS || [];
+  const moreCats = (data.MAIN_CATEGORIES || []).filter(
+    (c) => c.slug !== "platforms" && c.slug !== "universes"
+  );
+
+  const platformCards = platforms.map((p) => buildDiscoveryPosterCard({
+    href: discoverRouteUrl(`/platforms/${p.slug}`),
+    title: p.name,
+    sub: `${p.region} Catalog`,
+    logoPath: p.logoPath,
+    simpleIcon: PLATFORM_SIMPLE_ICONS[p.slug] || "",
+    hydrateType: "provider",
+    hydrateId: String(p.providerId),
+    shortLogo: p.shortLogo || p.name,
+    accent: p.accent,
+    gradient: p.gradient
+  })).join("");
+
+  const universeCards = universes.map((u) => buildDiscoveryPosterCard({
+    href: discoverRouteUrl(`/universes/${u.slug}`),
+    title: u.name,
+    sub: u.hasTimeline ? "Franchise · Timeline" : "Franchise",
+    logoPath: u.poster,
+    hydrateType: u.companyId ? "company" : u.logoMovieId ? "movie-logo" : "",
+    hydrateId: String(u.companyId || u.logoMovieId || ""),
+    shortLogo: u.shortLogo || u.name,
+    accent: u.accent,
+    gradient: u.gradient
+  })).join("");
+
+  const studioCards = studios.map((s) => buildDiscoveryPosterCard({
+    href: discoverRouteUrl(`/studios/${s.slug}`),
+    title: s.name,
+    sub: "Animation Studio",
+    logoPath: s.poster,
+    hydrateType: "company",
+    hydrateId: String(s.companyId),
+    shortLogo: s.name,
+    accent: s.accent,
+    gradient: s.gradient
+  })).join("");
+
+  const categoryCards = moreCats.map((c) => buildDiscoveryPosterCard({
+    href: discoverRouteUrl(c.route),
+    title: c.title,
+    sub: "Category",
+    categoryIcon: CATEGORY_ICONS[c.slug] || "",
+    accent: c.accent,
+    gradient: c.gradient
+  })).join("");
+
+  return [
+    renderScrollerRow("home-platforms", "Streaming Platforms", discoverRouteUrl("/platforms"), "View All", platformCards),
+    renderScrollerRow("home-universes", "Cinematic Universes", discoverRouteUrl("/universes"), "View All", universeCards),
+    renderScrollerRow("home-studios", "Animation Studios", discoverRouteUrl("/animation"), "Animation Hub", studioCards),
+    renderScrollerRow("home-categories", "All Categories", discoverRouteUrl("/categories"), "Category Hub", categoryCards)
+  ].join("");
 }
 
 function buildCollectionsSection() {
@@ -479,10 +644,6 @@ function renderRows(renderedRows) {
     return;
   }
 
-  const showHomeDiscover = state.tab === "home" && !state.query;
-  const tvAnchorIdx = renderedRows.findIndex((r) => r.id === "top10-tv");
-  const insertAfterIdx = tvAnchorIdx >= 0 ? tvAnchorIdx : Math.min(2, renderedRows.length - 1);
-
   const renderRowHtml = (row) => `
       <section class="row" id="row-${row.id}">
         <div class="row-head">
@@ -511,16 +672,9 @@ function renderRows(renderedRows) {
       </section>`;
 
   $("#rows").innerHTML = renderedRows
-    .map((row, idx) => {
-      let html = renderRowHtml(row);
-      if (showHomeDiscover && idx === insertAfterIdx) {
-        html += buildCategoriesSection();
-      }
-      return html;
-    })
-    .join("") + (showHomeDiscover ? buildCollectionsSection() + buildPeopleSectionShell() + buildTimelinesSection() : "");
+    .map((row) => renderRowHtml(row))
+    .join("");
 
-  if (showHomeDiscover) hydrateHomePeoplePortraits();
   setupRowScrollers($("#rows"));
   observeRowsForGenreBar();
 }
@@ -549,6 +703,19 @@ async function loadCatalog() {
   const seq = ++state.loadSeq;
   const targetKey = `${state.tab}:${state.lang}`;
   stopHeroAutoplay();
+
+  if (state.tab === "categories") {
+    state.heroSlides = [];
+    state.catalogKey = targetKey;
+    $("#hero").hidden = true;
+    $("#genreBar").hidden = true;
+    $("#rows").hidden = false;
+    $("#results").hidden = true;
+    $("#rows").innerHTML = `<div class="categories-tab-wrap">${buildCategoriesSection()}${buildTimelinesSection()}</div>`;
+    setupRowScrollers($("#rows"));
+    hydrateDiscoveryLogos();
+    return;
+  }
 
   if (KEY.startsWith("PASTE")) {
     $("#hero").hidden = true;
@@ -967,7 +1134,12 @@ async function openModal(id, type = "movie", options = {}) {
     });
 
     const vids = (d.videos?.results || []).filter((v) => v.site === "YouTube");
-    const trailer = vids.find((v) => v.type === "Trailer") || vids.find((v) => v.type === "Teaser") || vids[0];
+    const trailer =
+      vids.find((v) => v.iso_639_1 === "en" && v.type === "Trailer") ||
+      vids.find((v) => v.iso_639_1 === "en" && v.type === "Teaser") ||
+      vids.find((v) => v.type === "Trailer") ||
+      vids.find((v) => v.type === "Teaser") ||
+      vids[0];
     const wp = (d["watch/providers"]?.results || {})[CONFIG.REGION];
 
     const logos = (label, list) =>
@@ -1087,8 +1259,8 @@ function applyTabUi(nextTab, immediate = false) {
   document.documentElement.classList.toggle("is-anime-sakura", isAnime);
   document.body.classList.toggle("is-anime-sakura", isAnime);
   const langDropdown = $("#langDropdown");
-  if (langDropdown) langDropdown.hidden = isAnime;
-  if (isAnime) toggleLangMenu(false);
+  if (langDropdown) langDropdown.hidden = isAnime || nextTab === "categories";
+  if (isAnime || nextTab === "categories") toggleLangMenu(false);
   $$(".tab", $("#navTabs")).forEach((btn) => {
     const active = btn.dataset.tab === nextTab;
     btn.classList.toggle("is-active", active);
@@ -1345,7 +1517,7 @@ function init() {
   const langParam = params.get("lang");
   const queryParam = (params.get("q") || "").trim();
 
-  if (tabParam === "movies" || tabParam === "tv" || tabParam === "anime" || tabParam === "home") {
+  if (tabParam === "movies" || tabParam === "tv" || tabParam === "anime" || tabParam === "categories" || tabParam === "home") {
     applyTabUi(tabParam, true);
   }
   if (langParam && LANGUAGES[langParam]) {

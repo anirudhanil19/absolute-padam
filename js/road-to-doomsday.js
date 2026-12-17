@@ -288,7 +288,26 @@
       const diff = targetMs - Date.now();
       if (diff <= 0) {
         if (host) {
-          host.innerHTML = `<div class="rtd-countdown-label">AVENGERS: DOOMSDAY · NOW IN THEATERS</div>`;
+          host.classList.add("is-in-theaters");
+          host.innerHTML = `
+            <a class="card rtd-doomsday-feature-card" href="watch.html?id=1003596&amp;type=movie&amp;doom=1" aria-label="Watch Avengers: Doomsday">
+              <div class="card-frame">
+                <div class="card-media">
+                  <div class="card-poster">
+                    <img src="assets/dr-doom-poster.jpg" alt="Avengers: Doomsday" decoding="async" fetchpriority="high">
+                    <div class="poster-date"><span class="poster-date-pill">NOW IN THEATERS</span></div>
+                    <div class="card-overlay">
+                      <span class="card-action primary">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                        Watch Now
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <span class="t">Avengers: Doomsday</span>
+              <span class="sub">2026 · God Emperor Doom</span>
+            </a>`;
         }
         return false;
       }

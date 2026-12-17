@@ -127,5 +127,10 @@ const CONFIG = {
         url: "https://player.autoembed.cc/embed/anime/{anilistId}/{episode}"
       }
     ]
+  },
+
+  SUPABASE: {
+    URL: "https://ifejtbxgbroetcjwzmws.supabase.co",
+    KEY: "sb_publishable_B3X-SsCs3DAOyo_7phOJAA_Qvpz7uYn"
   }
 };

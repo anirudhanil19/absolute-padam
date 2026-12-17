@@ -1,6 +1,5 @@
-/* Hybrid Local (localStorage) + Server (/api) Auth, Profile & Viewed History Database */
+/* Supabase-backed Auth, Profile & Viewed History Database */
 (() => {
-  const LOCAL_USERS_KEY = "ap_local_users_v1";
   const LOCAL_SESSION_KEY = "ap_local_session_v1";
 
   function safeReadJson(key, fallback) {
@@ -18,24 +17,6 @@
     } catch {}
   }
 
-  function ensureLocalUsers() {
-    let users = safeReadJson(LOCAL_USERS_KEY, []);
-    if (!Array.isArray(users)) users = [];
-    if (!users.some((u) => String(u.username || "").toLowerCase() === "admin")) {
-      users.unshift({
-        id: "admin-1",
-        username: "admin",
-        password: "admin123",
-        role: "admin",
-        photo: "",
-        createdAt: new Date().toISOString(),
-        history: []
-      });
-      safeWriteJson(LOCAL_USERS_KEY, users);
-    }
-    return users;
-  }
-
   function getSession() {
     return safeReadJson(LOCAL_SESSION_KEY, null);
   }
@@ -48,132 +29,91 @@
     }
   }
 
-  function sanitizeLocalUser(u) {
+  function sanitizeUser(u) {
     if (!u) return null;
     return {
       id: u.id,
       username: u.username,
       role: u.role || "user",
       photo: u.photo || "",
-      createdAt: u.createdAt,
+      createdAt: u.createdAt || u.created_at || "",
       history: Array.isArray(u.history) ? u.history : []
     };
   }
 
-  function syncLocalUser(userObj, passwordIfKnown) {
-    if (!userObj || !userObj.username) return;
-    const users = ensureLocalUsers();
-    const idx = users.findIndex(
-      (u) => u.id === userObj.id || u.username.toLowerCase() === userObj.username.toLowerCase()
-    );
-    const mergedHistory = mergeHistories(
-      idx >= 0 ? users[idx].history : [],
-      userObj.history || []
-    );
-    const record = {
-      id: userObj.id || (idx >= 0 ? users[idx].id : "u-" + Date.now()),
-      username: userObj.username,
-      password: passwordIfKnown || (idx >= 0 ? users[idx].password : ""),
-      role: userObj.role || (idx >= 0 ? users[idx].role : "user"),
-      photo: userObj.photo !== undefined ? userObj.photo : (idx >= 0 ? users[idx].photo : ""),
-      createdAt: userObj.createdAt || (idx >= 0 ? users[idx].createdAt : new Date().toISOString()),
-      history: mergedHistory
-    };
-    if (idx >= 0) users[idx] = record;
-    else users.push(record);
-    safeWriteJson(LOCAL_USERS_KEY, users);
-  }
-
-  function mergeHistories(a = [], b = []) {
-    const map = new Map();
-    for (const item of [...b, ...a]) {
-      if (!item || !item.id) continue;
-      const key = `${item.type || "movie"}:${item.id}:${item.season || ""}:${item.episode || ""}`;
-      if (!map.has(key)) map.set(key, item);
+  function getSupabaseConfig() {
+    const cfg = typeof CONFIG !== "undefined" ? CONFIG : window.CONFIG;
+    const url = String(cfg?.SUPABASE?.URL || "").replace(/\/+$/, "");
+    const key = String(cfg?.SUPABASE?.KEY || "").trim();
+    if (!url || !key) {
+      throw new Error("Supabase configuration is missing in js/config.js.");
     }
-    return Array.from(map.values())
-      .sort((x, y) => String(y.viewedAt || "").localeCompare(String(x.viewedAt || "")))
-      .slice(0, 200);
+    return { url, key };
   }
 
-  async function apiFetch(path, options = {}) {
-    const session = getSession();
-    const headers = Object.assign(
-      { "Content-Type": "application/json" },
-      session?.token ? { Authorization: `Bearer ${session.token}` } : {},
-      options.headers || {}
-    );
-    const res = await fetch(path, Object.assign({}, options, { headers }));
+  async function sbRpc(fnName, params = {}) {
+    const { url, key } = getSupabaseConfig();
+    const res = await fetch(`${url}/rest/v1/rpc/${fnName}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: key
+      },
+      body: JSON.stringify(params)
+    });
     const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data };
+    if (!res.ok) {
+      throw new Error(data?.message || data?.error || "Supabase request failed.");
+    }
+    if (data && data.ok === false) {
+      throw new Error(data.error || "Request failed.");
+    }
+    return data;
   }
 
   function getCurrentUser() {
     const session = getSession();
-    if (!session) return null;
-    const users = ensureLocalUsers();
-    const found = users.find(
-      (u) => u.id === session.userId || u.username.toLowerCase() === String(session.username || "").toLowerCase()
-    );
-    return found ? sanitizeLocalUser(found) : (session.user || null);
+    if (!session?.token || !session?.user) return null;
+    return sanitizeUser(session.user);
   }
 
   async function refreshSessionFromServer() {
     const session = getSession();
-    if (!session?.token) return getCurrentUser();
+    if (!session?.token) return null;
     try {
-      const res = await apiFetch("/api/auth/me", { method: "GET" });
-      if (res.ok && res.data?.user) {
-        syncLocalUser(res.data.user);
-        setSession({ ...session, userId: res.data.user.id, username: res.data.user.username, user: res.data.user });
+      const data = await sbRpc("ap_get_me", { p_token: session.token });
+      if (data?.user) {
+        const user = sanitizeUser(data.user);
+        setSession({ token: session.token, userId: user.id, username: user.username, user });
         renderNavAccount();
-        return res.data.user;
+        document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user } }));
+        return user;
       }
-    } catch {}
+    } catch {
+      setSession(null);
+      renderNavAccount();
+      document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user: null } }));
+      return null;
+    }
     return getCurrentUser();
   }
 
   async function signUp(username, password) {
     const uname = String(username || "").trim();
     const pass = String(password || "");
-    if (uname.length < 2) throw new Error("Username must be at least 2 characters.");
-    if (pass.length < 4) throw new Error("Password must be at least 4 characters.");
-
-    let serverUser = null;
-    let token = "";
-    try {
-      const res = await apiFetch("/api/auth/signup", {
-        method: "POST",
-        body: JSON.stringify({ username: uname, password: pass })
-      });
-      if (res.ok && res.data?.user) {
-        serverUser = res.data.user;
-        token = res.data.token || "";
-      } else if (res.status >= 400 && res.status < 500) {
-        throw new Error(res.data?.error || "Could not create account.");
-      }
-    } catch (err) {
-      if (err?.message && /already exists|characters/i.test(err.message)) throw err;
+    if (uname.length < 2 || uname.length > 32) {
+      throw new Error("Username must be 2–32 characters.");
+    }
+    if (pass.length < 4) {
+      throw new Error("Password must be at least 4 characters.");
     }
 
-    const users = ensureLocalUsers();
-    if (!serverUser && users.some((u) => u.username.toLowerCase() === uname.toLowerCase())) {
-      throw new Error("Username already exists.");
-    }
-
-    const finalUser = serverUser || {
-      id: "u-" + Date.now(),
-      username: uname,
-      role: "user",
-      photo: "",
-      createdAt: new Date().toISOString(),
-      history: []
-    };
-    syncLocalUser(finalUser, pass);
-    setSession({ token, userId: finalUser.id, username: finalUser.username, user: sanitizeLocalUser(finalUser) });
+    const data = await sbRpc("ap_signup", { p_username: uname, p_password: pass });
+    const user = sanitizeUser(data.user);
+    setSession({ token: data.token, userId: user.id, username: user.username, user });
     renderNavAccount();
-    document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user: sanitizeLocalUser(finalUser) } }));
-    return sanitizeLocalUser(finalUser);
+    document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user } }));
+    return user;
   }
 
   async function signIn(username, password) {
@@ -181,53 +121,31 @@
     const pass = String(password || "");
     if (!uname || !pass) throw new Error("Enter username and password.");
 
-    let serverUser = null;
-    let token = "";
-    try {
-      const res = await apiFetch("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ username: uname, password: pass })
-      });
-      if (res.ok && res.data?.user) {
-        serverUser = res.data.user;
-        token = res.data.token || "";
-      } else if (res.status === 401) {
-        throw new Error(res.data?.error || "Invalid username or password.");
-      }
-    } catch (err) {
-      if (err?.message && /invalid/i.test(err.message)) throw err;
-    }
-
-    let finalUser = serverUser;
-    if (!finalUser) {
-      const users = ensureLocalUsers();
-      const localMatch = users.find(
-        (u) => u.username.toLowerCase() === uname.toLowerCase() && u.password === pass
-      );
-      if (!localMatch) throw new Error("Invalid username or password.");
-      finalUser = sanitizeLocalUser(localMatch);
-    } else {
-      syncLocalUser(finalUser, pass);
-    }
-
-    setSession({ token, userId: finalUser.id, username: finalUser.username, user: finalUser });
+    const data = await sbRpc("ap_login", { p_username: uname, p_password: pass });
+    const user = sanitizeUser(data.user);
+    setSession({ token: data.token, userId: user.id, username: user.username, user });
     renderNavAccount();
-    document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user: finalUser } }));
-    return finalUser;
+    document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user } }));
+    return user;
   }
 
   async function signOut() {
-    try {
-      await apiFetch("/api/auth/logout", { method: "POST" });
-    } catch {}
+    const session = getSession();
+    if (session?.token) {
+      try {
+        await sbRpc("ap_logout", { p_token: session.token });
+      } catch {}
+    }
     setSession(null);
     renderNavAccount();
     document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user: null } }));
   }
 
   async function updateProfile({ username, photo }) {
+    const session = getSession();
     const current = getCurrentUser();
-    if (!current) throw new Error("Please sign in first.");
+    if (!session?.token || !current) throw new Error("Please sign in first.");
+
     const nextName = username !== undefined ? String(username || "").trim() : current.username;
     if (nextName.length < 2 || nextName.length > 32) {
       throw new Error("Username must be 2–32 characters.");
@@ -236,48 +154,24 @@
       throw new Error("Admin username cannot be renamed.");
     }
 
-    const users = ensureLocalUsers();
-    if (
-      nextName.toLowerCase() !== current.username.toLowerCase() &&
-      users.some((u) => u.id !== current.id && u.username.toLowerCase() === nextName.toLowerCase())
-    ) {
-      throw new Error("Username is already taken.");
-    }
+    const data = await sbRpc("ap_update_profile", {
+      p_token: session.token,
+      p_username: username !== undefined ? nextName : null,
+      p_photo: photo !== undefined ? photo : null
+    });
 
-    let updated = null;
-    try {
-      const res = await apiFetch("/api/profile", {
-        method: "PUT",
-        body: JSON.stringify({ username: nextName, photo })
-      });
-      if (res.ok && res.data?.user) {
-        updated = res.data.user;
-      } else if (res.status >= 400 && res.status < 500 && res.status !== 401) {
-        throw new Error(res.data?.error || "Profile update failed.");
-      }
-    } catch (err) {
-      if (err?.message && /taken|renamed|characters/i.test(err.message)) throw err;
-    }
-
-    const idx = users.findIndex((u) => u.id === current.id || u.username.toLowerCase() === current.username.toLowerCase());
-    if (idx >= 0) {
-      users[idx].username = updated ? updated.username : nextName;
-      if (photo !== undefined) users[idx].photo = updated ? updated.photo : photo;
-      safeWriteJson(LOCAL_USERS_KEY, users);
-      updated = sanitizeLocalUser(users[idx]);
-    }
-    const session = getSession();
-    if (session && updated) {
-      setSession({ ...session, username: updated.username, user: updated });
-    }
+    const updated = sanitizeUser(data.user);
+    setSession({ token: session.token, userId: updated.id, username: updated.username, user: updated });
     renderNavAccount();
     document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user: updated } }));
     return updated;
   }
 
   async function recordViewedTitle(entry) {
+    const session = getSession();
     const current = getCurrentUser();
-    if (!current || !entry?.id || !entry?.title) return;
+    if (!session?.token || !current || !entry?.id || !entry?.title) return;
+
     const record = {
       id: String(entry.id),
       type: entry.type === "tv" ? "tv" : "movie",
@@ -292,61 +186,49 @@
       viewedAt: new Date().toISOString()
     };
 
-    const users = ensureLocalUsers();
-    const idx = users.findIndex((u) => u.id === current.id || u.username.toLowerCase() === current.username.toLowerCase());
-    if (idx >= 0) {
-      const matchKey = `${record.type}:${record.id}:${record.season || ""}:${record.episode || ""}`;
-      users[idx].history = [
-        record,
-        ...(users[idx].history || []).filter(
-          (h) => `${h.type}:${h.id}:${h.season || ""}:${h.episode || ""}` !== matchKey
-        )
-      ].slice(0, 200);
-      safeWriteJson(LOCAL_USERS_KEY, users);
-    }
+    const matchKey = `${record.type}:${record.id}:${record.season || ""}:${record.episode || ""}`;
+    const nextHistory = [
+      record,
+      ...(current.history || []).filter(
+        (h) => `${h.type}:${h.id}:${h.season || ""}:${h.episode || ""}` !== matchKey
+      )
+    ].slice(0, 200);
+    setSession({ ...session, user: { ...current, history: nextHistory } });
 
-    try {
-      await apiFetch("/api/history", {
-        method: "POST",
-        body: JSON.stringify(record)
-      });
-    } catch {}
+    await sbRpc("ap_record_watch", {
+      p_token: session.token,
+      p_media_id: record.id,
+      p_type: record.type,
+      p_title: record.title,
+      p_poster_path: record.poster_path,
+      p_backdrop_path: record.backdrop_path,
+      p_year: record.year,
+      p_season: record.season,
+      p_episode: record.episode,
+      p_episode_name: record.episodeName,
+      p_server: record.server
+    });
   }
 
   async function clearMyHistory() {
+    const session = getSession();
     const current = getCurrentUser();
-    if (!current) return;
-    const users = ensureLocalUsers();
-    const idx = users.findIndex((u) => u.id === current.id || u.username.toLowerCase() === current.username.toLowerCase());
-    if (idx >= 0) {
-      users[idx].history = [];
-      safeWriteJson(LOCAL_USERS_KEY, users);
-    }
-    try {
-      await apiFetch("/api/history", { method: "DELETE" });
-    } catch {}
+    if (!session?.token || !current) return;
+
+    await sbRpc("ap_clear_history", { p_token: session.token });
+    const updated = { ...current, history: [] };
+    setSession({ ...session, user: updated });
+    document.dispatchEvent(new CustomEvent("ap-auth-change", { detail: { user: updated } }));
   }
 
   async function getAdminUsers() {
+    const session = getSession();
     const current = getCurrentUser();
-    if (!current || current.role !== "admin") throw new Error("Admin access required.");
-    const localUsers = ensureLocalUsers().map(sanitizeLocalUser);
-    try {
-      const res = await apiFetch("/api/admin/users", { method: "GET" });
-      if (res.ok && Array.isArray(res.data?.users)) {
-        const merged = new Map();
-        for (const u of localUsers) merged.set(u.username.toLowerCase(), u);
-        for (const su of res.data.users) {
-          const prev = merged.get(su.username.toLowerCase());
-          merged.set(su.username.toLowerCase(), {
-            ...su,
-            history: mergeHistories(prev?.history || [], su.history || [])
-          });
-        }
-        return Array.from(merged.values());
-      }
-    } catch {}
-    return localUsers;
+    if (!session?.token || !current || current.role !== "admin") {
+      throw new Error("Admin access required.");
+    }
+    const data = await sbRpc("ap_admin_list_users", { p_token: session.token });
+    return Array.isArray(data.users) ? data.users.map(sanitizeUser) : [];
   }
 
   function resizeAvatarFile(file) {
@@ -501,7 +383,6 @@
     }
   });
 
-  ensureLocalUsers();
   renderNavAccount();
   refreshSessionFromServer();
 

@@ -415,7 +415,17 @@
       const exactMatches = candidates.filter((candidate) => normalizeTitle(candidate) === wanted);
       const inYear = (candidate) => String(candidate.release_date || candidate.first_air_date || "").startsWith(String(entry.year));
       const hit = exactMatches.find(inYear) || candidates.find(inYear) || exactMatches[0] || candidates[0];
-      if (hit) item = { ...normalize(hit, entry.type), _title: entry.title, _year: entry.year ? String(entry.year) : normalize(hit, entry.type)._year };
+      if (hit) {
+        let chosenHit = hit;
+        if (wanted === "avengerssecretwars") {
+          try {
+            const imgs = await tmdb(`/${entry.type}/${hit.id}/images`, { include_image_language: "en,null" });
+            const secondPoster = (imgs?.posters || []).filter((p) => p?.file_path)[1]?.file_path;
+            if (secondPoster) chosenHit = { ...hit, poster_path: secondPoster };
+          } catch {}
+        }
+        item = { ...normalize(chosenHit, entry.type), _title: entry.title, _year: entry.year ? String(entry.year) : normalize(chosenHit, entry.type)._year };
+      }
     } catch {}
     dcMediaCache.set(cacheKey, item);
     return item;
@@ -1587,7 +1597,10 @@
           const batch = await Promise.all(DATA.MARVEL_TIMELINE.slice(offset, offset + 8).map(async (entry) => {
             const key = titleKey(lookupTitle(entry));
             let match = existing.find((item) => item._type === entry.type && titleKey(item._title) === key);
-            if (!match) match = await findDcTitle({ title: lookupTitle(entry), type: entry.type, year: 0 });
+            if (!match || key === "avengerssecretwars") {
+              const found = await findDcTitle({ title: lookupTitle(entry), type: entry.type, year: 0 });
+              if (found) match = found;
+            }
             if (!match) match = await findDcTitle({ title: lookupTitle(entry), type: entry.type === "tv" ? "movie" : "tv", year: 0 });
             return { entry, match };
           }));

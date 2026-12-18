@@ -1,3 +1,50 @@
+function renderSecretWarsDoomsdayTimer() {
+  const host = $("#watchPlayerArea");
+  if (!host) return;
+  const targetMs = new Date(2027, 11, 17, 0, 0, 0).getTime();
+
+  host.innerHTML = `
+    <section class="secret-wars-doomsday" aria-label="Avengers: Secret Wars Doomsday Countdown">
+      <div class="secret-wars-timer-grid" role="timer" aria-live="polite">
+        <div class="sw-unit"><span class="sw-num" id="swDays">000</span><span class="sw-label">Days</span></div>
+        <span class="sw-sep" aria-hidden="true">:</span>
+        <div class="sw-unit"><span class="sw-num" id="swHours">00</span><span class="sw-label">Hours</span></div>
+        <span class="sw-sep" aria-hidden="true">:</span>
+        <div class="sw-unit"><span class="sw-num" id="swMinutes">00</span><span class="sw-label">Minutes</span></div>
+        <span class="sw-sep" aria-hidden="true">:</span>
+        <div class="sw-unit"><span class="sw-num" id="swSeconds">00</span><span class="sw-label">Seconds</span></div>
+      </div>
+      <p class="secret-wars-return-text">GOD EMPEROR DOOM WILL RETURN IN AVENGERS SECRET WARS</p>
+    </section>
+  `;
+
+  const updateTick = () => {
+    const diff = Math.max(0, targetMs - Date.now());
+    const totalSec = Math.floor(diff / 1000);
+    const days = Math.floor(totalSec / 86400);
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const setVal = (id, val, pad = 2) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(val).padStart(pad, "0");
+    };
+    setVal("swDays", days, 3);
+    setVal("swHours", hours, 2);
+    setVal("swMinutes", mins, 2);
+    setVal("swSeconds", secs, 2);
+  };
+
+  updateTick();
+  const timerId = window.setInterval(() => {
+    if (!document.getElementById("swDays")) {
+      window.clearInterval(timerId);
+      return;
+    }
+    updateTick();
+  }, 1000);
+}
+
 const watchState = {
   id: null,
   type: "movie",
@@ -2545,6 +2592,11 @@ async function initWatch() {
     watchState.mode = wantTrailer && watchState.trailerKey ? "trailer" : "stream";
 
     document.title = `${watchState.title}${watchState.year ? ` (${watchState.year})` : ""} — Absolute Padam`;
+
+    if (params.get("secretwars") === "1" || /avengers\s*:?\s*secret\s*wars/i.test(watchState.title || "")) {
+      renderSecretWarsDoomsdayTimer();
+      return;
+    }
 
     const backdropBox = $("#watchBackdrop");
     if (backdropBox && watchState.backdrop) {

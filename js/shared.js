@@ -154,7 +154,7 @@ function isoDaysAgo(days) {
 function getImgSrc(path, size = "w342") {
   const s = String(path || "");
   if (!s) return "";
-  return /^https?:\/\//i.test(s) ? s : `${IMG}${size}${s}`;
+  return /^https?:\/\/|^(\.?\/?assets\/|data:)/i.test(s) ? s : `${IMG}${size}${s}`;
 }
 
 function getWatchUrl(id, type = "movie", options = {}) {

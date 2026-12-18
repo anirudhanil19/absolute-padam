@@ -416,14 +416,9 @@
       const inYear = (candidate) => String(candidate.release_date || candidate.first_air_date || "").startsWith(String(entry.year));
       const hit = exactMatches.find(inYear) || candidates.find(inYear) || exactMatches[0] || candidates[0];
       if (hit) {
-        let chosenHit = hit;
-        if (wanted === "avengerssecretwars") {
-          try {
-            const imgs = await tmdb(`/${entry.type}/${hit.id}/images`, { include_image_language: "en,null" });
-            const secondPoster = (imgs?.posters || []).filter((p) => p?.file_path)[1]?.file_path;
-            if (secondPoster) chosenHit = { ...hit, poster_path: secondPoster };
-          } catch {}
-        }
+        const chosenHit = wanted === "avengerssecretwars"
+          ? { ...hit, poster_path: "assets/secret-wars-poster.jpg" }
+          : hit;
         item = { ...normalize(chosenHit, entry.type), _title: entry.title, _year: entry.year ? String(entry.year) : normalize(chosenHit, entry.type)._year };
       }
     } catch {}

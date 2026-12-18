@@ -307,7 +307,7 @@ function isDiscoverRoute(pathname) {
 function serveStatic(req, res, urlObj) {
   let reqPath = decodeURIComponent(urlObj.pathname);
   if (reqPath === "/") reqPath = "/index.html";
-  if (isDiscoverRoute(reqPath)) reqPath = "/discover.html";
+  if (isDiscoverRoute(reqPath)) reqPath = "/index.html";
   const safePath = path.normalize(reqPath).replace(/^(\.\.[/\\])+/, "");
   const fullPath = path.join(ROOT, safePath);
 

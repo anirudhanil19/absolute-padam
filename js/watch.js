@@ -24,6 +24,21 @@ const watchState = {
   seasons: [],
   episodes: [],
   stream: null,
+  playerType: "cinelite",
+  renderedPlayerType: "",
+  resumeSeconds: 0,
+  resumeOverride: null,
+  renderedPlaybackContext: null,
+  progressLoadedForKey: "",
+  progressSupported: false,
+  lastKnownCurrentTime: 0,
+  lastKnownDuration: 0,
+  lastProgressSavedAt: 0,
+  progressSaveInterval: 0,
+  renderId: 0,
+  viewingSessionId: "",
+  viewingSessionKey: "",
+  viewingSessionPending: null,
   qualities: [],
   activeQualityKey: "auto",
   activeTrackIndex: 0,
@@ -44,8 +59,120 @@ const watchState = {
 };
 
 const VOTE_STORAGE_KEY = "ap_watch_votes_v1";
+const PLAYER_PREFERENCE_KEY = "ap_player_preference_v1";
+const PLAYER_SOURCE_PREFERENCE_KEY = "ap_player_source_preference_v1";
+const CINELITE_ORIGIN = "https://embed.cinelite.st";
+const PLAYBACK_SAVE_INTERVAL = 15000;
+
+function playerPreferenceKey() {
+  const userId = window.APAuth?.getCurrentUser?.()?.id;
+  return userId ? `${PLAYER_PREFERENCE_KEY}:${userId}` : PLAYER_PREFERENCE_KEY;
+}
+
+function getPreferredPlayer() {
+  try {
+    const value = localStorage.getItem(playerPreferenceKey());
+    return value === "nexplay" ? "nexplay" : "cinelite";
+  } catch {
+    return "cinelite";
+  }
+}
+
+function savePreferredPlayer(player) {
+  const next = player === "nexplay" ? "nexplay" : "cinelite";
+  try { localStorage.setItem(playerPreferenceKey(), next); } catch {}
+  return next;
+}
+
+function playerSourcePreferenceKey() {
+  const userId = window.APAuth?.getCurrentUser?.()?.id;
+  const userScope = userId ? `:${userId}` : "";
+  const typeScope = watchState.type === "anime" ? ":anime" : ":video";
+  return `${PLAYER_SOURCE_PREFERENCE_KEY}${userScope}${typeScope}`;
+}
+
+function getPreferredSource() {
+  try {
+    const saved = localStorage.getItem(playerSourcePreferenceKey());
+    if (saved === "cinelite") return { playerType: "cinelite", serverIndex: 0 };
+    const match = /^server:(\d+)$/.exec(saved || "");
+    const servers = getWatchServers();
+    if (match && Number(match[1]) < servers.length) {
+      return { playerType: "nexplay", serverIndex: Number(match[1]) };
+    }
+  } catch {}
+  return {
+    playerType: watchState.type === "anime" ? "nexplay" : getPreferredPlayer(),
+    serverIndex: 0
+  };
+}
+
+function savePreferredSource(source) {
+  try { localStorage.setItem(playerSourcePreferenceKey(), source); } catch {}
+  if (source === "cinelite") savePreferredPlayer("cinelite");
+  else if (watchState.type !== "anime") savePreferredPlayer("nexplay");
+}
+
+function activePlayerSourceKey() {
+  if (watchState.sourceKind === "direct" && watchState.activeDirectIndex >= 0) {
+    return `direct:${watchState.activeDirectIndex}`;
+  }
+  if (watchState.type !== "anime" && watchState.playerType === "cinelite") return "cinelite";
+  return `server:${watchState.serverIndex}`;
+}
+
+function rememberViewedTitle(server) {
+  if (window.APSettings?.get?.()?.saveWatchHistory === false) return;
+  if (!watchState.details || !["movie", "tv"].includes(watchState.type)) return;
+  window.APAuth?.recordViewedTitle?.({
+    id: watchState.id,
+    type: watchState.type,
+    title: watchState.title,
+    poster_path: watchState.details.poster_path || "",
+    backdrop_path: watchState.backdrop || "",
+    year: watchState.year || "",
+    season: watchState.season,
+    episode: watchState.episode,
+    episodeName: watchState.episodeName || "",
+    server
+  })?.catch?.(() => {});
+}
+
+async function restorePlaybackProgress() {
+  const context = getPlaybackContext();
+  watchState.progressLoadedForKey = context?.playback_key || "";
+  const resumeOverride = watchState.resumeOverride;
+  watchState.resumeOverride = null;
+  watchState.resumeSeconds = Number.isFinite(resumeOverride) ? Math.max(0, resumeOverride) : 0;
+  watchState.lastKnownCurrentTime = 0;
+  watchState.lastKnownDuration = 0;
+  watchState.lastProgressSavedAt = 0;
+  if (!context || !window.APAuth?.getCurrentUser?.() || !window.APAuth?.getPlaybackProgress) {
+    watchState.lastKnownCurrentTime = watchState.resumeSeconds;
+    return;
+  }
+  if (window.APSettings?.get?.()?.resumePlayback === false) {
+    watchState.lastKnownCurrentTime = watchState.resumeSeconds;
+    return;
+  }
+
+  try {
+    const records = await window.APAuth.getPlaybackProgress();
+    const saved = records.find((entry) => entry.playback_key === context.playback_key);
+    if (saved && !saved.completion_status && !Number.isFinite(resumeOverride)) {
+      watchState.resumeSeconds = Math.max(0, Number(saved.current_time_seconds) || 0);
+      watchState.lastKnownDuration = Math.max(0, Number(saved.duration_seconds) || 0);
+    }
+  } catch {
+    // Playback should continue if the progress service is unavailable.
+  }
+  watchState.lastKnownCurrentTime = watchState.resumeSeconds;
+}
 
 function destroyPlaybackResources() {
+  saveCurrentPlaybackSnapshot();
+  window.clearInterval(watchState.progressSaveInterval);
+  watchState.progressSaveInterval = 0;
   if (watchState.hlsInstance) {
     try { watchState.hlsInstance.destroy(); } catch {}
     watchState.hlsInstance = null;
@@ -56,6 +183,237 @@ function destroyPlaybackResources() {
     }
     watchState.blobUrls = [];
   }
+}
+
+function getPlaybackContext() {
+  if (watchState.type !== "movie" && watchState.type !== "tv") return null;
+  const isTv = watchState.type === "tv";
+  const episode = isTv
+    ? watchState.episodes.find((item) => Number(item.episode_number) === Number(watchState.episode))
+    : null;
+  if (isTv && !episode?.id) return null;
+  const mediaId = String(watchState.id || "");
+  if (!mediaId || !watchState.title) return null;
+  const playbackKey = isTv
+    ? `tv:${mediaId}:${watchState.season}:${watchState.episode}`
+    : `movie:${mediaId}`;
+
+  return {
+    playback_key: playbackKey,
+    media_type: isTv ? "tv" : "movie",
+    media_id: mediaId,
+    title: watchState.title,
+    poster_path: watchState.details?.poster_path || "",
+    backdrop_path: watchState.backdrop || "",
+    season_number: isTv ? Number(watchState.season) : null,
+    episode_id: isTv ? String(episode.id) : null,
+    episode_number: isTv ? Number(episode.episode_number) : null,
+    episode_title: isTv ? String(episode.name || watchState.episodeName || "") : "",
+    player_name: watchState.playerType === "cinelite" ? "Cinelite" : "NexPlay"
+  };
+}
+
+function buildCineliteEmbedUrl() {
+  const id = encodeURIComponent(String(watchState.id || ""));
+  const path = watchState.type === "tv"
+    ? `${id}/${encodeURIComponent(String(watchState.season))}/${encodeURIComponent(String(watchState.episode))}`
+    : id;
+  const url = new URL(`${CINELITE_ORIGIN}/${path}`);
+  const settings = window.APSettings?.get?.() || {};
+  url.searchParams.set("autoplay", settings.startPlayingRightAway === false ? "0" : "1");
+  const subLang = String(settings.subtitleLanguage || "");
+  if (subLang && subLang !== "Off") {
+    url.searchParams.set("ds_lang", subLang.slice(0, 2).toLowerCase());
+  }
+  if (watchState.resumeSeconds > 0) {
+    url.searchParams.set("t", String(watchState.resumeSeconds));
+  }
+  return url.toString();
+}
+
+function setPlaybackStatus(message) {
+  const status = $("#playbackSyncNote");
+  if (status) status.textContent = message || "";
+}
+
+function getPlaybackStatus() {
+  if (watchState.type !== "movie" && watchState.type !== "tv") return "";
+  if (!window.APAuth?.getCurrentUser?.()) return "Sign in to save playback progress.";
+  if (watchState.playerType === "cinelite" || watchState.progressSupported) {
+    return "Playback progress is syncing to your account.";
+  }
+  if (watchState.stream?.mode === "video" || watchState.stream?.mode === "hls") {
+    return "Playback progress sync is ready.";
+  }
+  return "Waiting for playback progress from this source…";
+}
+
+async function ensureViewingSession(context) {
+  if (!context || !window.APAuth?.startViewingSession) return null;
+  if (watchState.viewingSessionKey === context.playback_key && watchState.viewingSessionId) {
+    return watchState.viewingSessionId;
+  }
+  if (watchState.viewingSessionPending?.key === context.playback_key) {
+    return watchState.viewingSessionPending.promise;
+  }
+
+  const pending = {
+    key: context.playback_key,
+    promise: window.APAuth.startViewingSession(context)
+  };
+  watchState.viewingSessionPending = pending;
+  pending.promise.then((id) => {
+    if (watchState.renderedPlaybackContext?.playback_key !== context.playback_key || !id) return;
+    watchState.viewingSessionKey = context.playback_key;
+    watchState.viewingSessionId = id;
+    watchState.viewingSessionPending = null;
+    if (watchState.lastKnownCurrentTime > 0) {
+      window.APAuth.updateViewingSession?.(id, watchState.lastKnownCurrentTime, watchState.lastKnownCurrentTime >= watchState.lastKnownDuration && watchState.lastKnownDuration > 0).catch?.(() => {});
+    }
+  }).catch(() => {
+    if (watchState.viewingSessionPending === pending) watchState.viewingSessionPending = null;
+  });
+  return pending.promise;
+}
+
+function savePlaybackEntry(context, currentTime, duration, completed = false, { keepalive = false, force = false } = {}) {
+  const time = Math.max(0, Number(currentTime) || 0);
+  const length = Math.max(0, Number(duration) || 0);
+  if (!context || !watchState.progressSupported || !time || !length) return;
+  const now = Date.now();
+  if (!force && now - watchState.lastProgressSavedAt < PLAYBACK_SAVE_INTERVAL) return;
+  watchState.lastProgressSavedAt = now;
+  watchState.resumeSeconds = time;
+  const entry = {
+    ...context,
+    current_time_seconds: time,
+    duration_seconds: length,
+    completion_status: Boolean(completed),
+    player_name: watchState.playerType === "cinelite" ? "Cinelite" : "NexPlay"
+  };
+  const savedPlayerType = watchState.playerType;
+  const savedPlaybackKey = context.playback_key;
+  const savedRenderId = watchState.renderId;
+
+  if (window.APSettings?.get?.()?.syncPlaybackProgress === false) {
+    setPlaybackStatus("Playback sync is paused in Settings.");
+    return;
+  }
+
+  if (!window.APAuth?.getCurrentUser?.()) {
+    setPlaybackStatus("Sign in to save playback progress.");
+    return;
+  }
+
+  ensureViewingSession(context).then((sessionId) => {
+    if (sessionId && window.APAuth?.updateViewingSession) {
+      return window.APAuth.updateViewingSession(sessionId, time, completed, { keepalive });
+    }
+    return null;
+  }).catch(() => {});
+  const savePromise = window.APAuth?.savePlaybackProgress?.(entry, { keepalive });
+  if (!savePromise) return;
+  savePromise.then(() => {
+    if (watchState.playerType !== savedPlayerType || watchState.renderId !== savedRenderId || watchState.renderedPlaybackContext?.playback_key !== savedPlaybackKey) return;
+    setPlaybackStatus("Playback progress saved.");
+  }).catch(() => {
+    if (watchState.playerType !== savedPlayerType || watchState.renderId !== savedRenderId || watchState.renderedPlaybackContext?.playback_key !== savedPlaybackKey) return;
+    setPlaybackStatus("Playback progress could not be saved. Check your account connection.");
+  });
+}
+
+function saveCurrentPlaybackSnapshot({ keepalive = false } = {}) {
+  const context = watchState.renderedPlaybackContext;
+  const video = $("#playerVideo");
+  if (video && Number.isFinite(video.currentTime)) {
+    watchState.lastKnownCurrentTime = video.currentTime;
+    watchState.lastKnownDuration = Number.isFinite(video.duration) ? video.duration : watchState.lastKnownDuration;
+  }
+  savePlaybackEntry(
+    context,
+    watchState.lastKnownCurrentTime,
+    watchState.lastKnownDuration,
+    watchState.lastKnownDuration > 0 && watchState.lastKnownCurrentTime >= watchState.lastKnownDuration,
+    { keepalive, force: true }
+  );
+}
+
+function startPlaybackSaveTimer() {
+  window.clearInterval(watchState.progressSaveInterval);
+  watchState.progressSaveInterval = window.setInterval(() => {
+    saveCurrentPlaybackSnapshot();
+  }, PLAYBACK_SAVE_INTERVAL);
+}
+
+function parseEmbedMessageData(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  if (typeof raw === "string" && (raw.startsWith("{") || raw.startsWith("["))) {
+    try { return JSON.parse(raw); } catch { return null; }
+  }
+  return null;
+}
+
+function handleEmbedProgressMessage(event) {
+  const cineliteFrame = $("#cinelitePlayerFrame");
+  const nexplayFrame = $("#nexplayPlayerFrame");
+  const activeFrame = watchState.playerType === "cinelite" ? cineliteFrame : nexplayFrame;
+  if (!activeFrame || event.source !== activeFrame.contentWindow) return;
+  if (watchState.playerType === "cinelite" && event.origin !== CINELITE_ORIGIN) return;
+
+  const data = parseEmbedMessageData(event.data);
+  if (!data) return;
+  const context = watchState.renderedPlaybackContext;
+  if (!context) return;
+
+  let currentTime = NaN;
+  let duration = NaN;
+  let completed = false;
+
+  if (data.type === "CINELITE_PLAYBACK_PROGRESS" && data.payload) {
+    const p = data.payload;
+    if (String(p.mediaId) !== context.media_id) return;
+    const payloadIsTv = p.isTv === true || p.isTv === 1 || p.isTv === "true";
+    if (payloadIsTv !== (context.media_type === "tv")) return;
+    if (context.media_type === "tv" && (
+      Number(p.season) !== context.season_number ||
+      Number(p.episode) !== context.episode_number
+    )) return;
+    currentTime = Number(p.currentTime);
+    duration = Number(p.duration);
+    completed = p.completed === true || p.completed === 1 || p.completed === "true";
+  } else if (data.type === "PLAYER_EVENT" && data.data) {
+    const p = data.data;
+    if (p.tmdbId && String(p.tmdbId) !== context.media_id) return;
+    if (context.media_type === "tv" && p.season && (
+      Number(p.season) !== context.season_number ||
+      Number(p.episode) !== context.episode_number
+    )) return;
+    currentTime = Number(p.currentTime ?? p.time ?? p.position);
+    duration = Number(p.duration);
+    completed = p.event === "ended";
+  } else if (data.type === "MEDIA_DATA" && data.data) {
+    const p = data.data;
+    if (p.id && String(p.id) !== context.media_id) return;
+    const prog = p.progress || p;
+    currentTime = Number(prog.watched ?? prog.currentTime ?? prog.time);
+    duration = Number(prog.duration);
+  } else {
+    const p = data.payload || data.data || data;
+    currentTime = Number(p.currentTime ?? p.watched ?? p.position ?? p.time);
+    duration = Number(p.duration ?? p.totalDuration);
+    completed = p.completed === true || p.event === "ended";
+  }
+
+  if (!Number.isFinite(currentTime) || !Number.isFinite(duration) || duration <= 0 || currentTime < 0) return;
+  watchState.progressSupported = true;
+  watchState.lastKnownCurrentTime = Math.min(currentTime, duration);
+  watchState.lastKnownDuration = duration;
+  watchState.resumeSeconds = watchState.lastKnownCurrentTime;
+  const isDone = completed || watchState.lastKnownCurrentTime >= duration - 1;
+  startPlaybackSaveTimer();
+  setPlaybackStatus("Playback progress is syncing to your account.");
+  savePlaybackEntry(context, watchState.lastKnownCurrentTime, duration, isDone);
 }
 
 function getVoteMap() {
@@ -164,6 +522,80 @@ function getWatchServers() {
   return getNextStreamServers();
 }
 
+function playerSourceIcon(name) {
+  const label = String(name || "").toLowerCase();
+  if (label.includes("cinelite")) {
+    return '<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>';
+  }
+  if (label.includes("nexstream") || label.includes("player")) {
+    return '<path d="m13 2-9 12h7l-1 8 10-13h-7z"/>';
+  }
+  if (label.includes("vidlink")) {
+    return '<path d="M10 13a5 5 0 0 0 7.07 0l3-3A5 5 0 0 0 13 2.93l-1.72 1.72"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.72-1.72"/>';
+  }
+  if (label.includes("vidfast")) {
+    return '<path d="m5 4 10 8-10 8z"/><path d="M19 5v14"/>';
+  }
+  if (label.includes("vidnext") || label.includes("vidnest")) {
+    return '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>';
+  }
+  if (label.includes("rock")) {
+    return '<path d="m12 2 9 5v10l-9 5-9-5V7z"/><path d="m10 9 5 3-5 3z"/>';
+  }
+  if (label.includes("src") || label.includes("moviesapi")) {
+    return '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/>';
+  }
+  if (label.includes("autoembed")) {
+    return '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>';
+  }
+  if (label.includes("nontongo")) {
+    return '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>';
+  }
+  return '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>';
+}
+
+function sourceDropdownMarkup(inTrailer, isAnime) {
+  if (inTrailer) return "";
+  const servers = getWatchServers();
+  const sources = [];
+  if (!isAnime) sources.push({ key: "cinelite", name: "Cinelite", badge: "Default" });
+  servers.forEach((server, idx) => {
+    sources.push({
+      key: `server:${idx}`,
+      name: server.name || `Source ${idx + 1}`,
+      badge: server.badge || ""
+    });
+  });
+  watchState.directStreams.forEach((stream, idx) => {
+    sources.push({
+      key: `direct:${idx}`,
+      name: stream.name || `Direct stream ${idx + 1}`,
+      badge: stream.quality || "Direct"
+    });
+  });
+
+  const activeKey = activePlayerSourceKey();
+  const activeSource = sources.find((source) => source.key === activeKey) || sources[0];
+  const items = sources.map((source) => {
+    const selected = source.key === activeSource?.key;
+    const badge = source.badge ? `<span class="player-source-badge">${esc(source.badge)}</span>` : "";
+    return `<button type="button" class="player-source-option${selected ? " is-active" : ""}" role="menuitemradio" aria-checked="${selected}" data-player-source="${esc(source.key)}">
+      <span class="player-source-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${playerSourceIcon(source.name)}</svg></span>
+      <span class="player-source-name">${esc(source.name)}</span>
+      ${badge}
+      <svg class="player-source-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+    </button>`;
+  }).join("");
+  return `<div class="player-source-dropdown">
+    <button type="button" class="player-source-trigger" id="playerSourceTrigger" aria-haspopup="true" aria-expanded="false" aria-controls="playerSourceMenu">
+      <span class="player-source-trigger-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${playerSourceIcon(activeSource?.name || "Cinelite")}</svg></span>
+      <span class="player-source-trigger-name">${esc(activeSource?.name || "Cinelite")}</span>
+      <svg class="player-source-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+    </button>
+    <div class="player-source-menu" id="playerSourceMenu" role="menu" aria-label="Choose playback source" hidden>${items}</div>
+  </div>`;
+}
+
 function syncUrlState() {
   const url = new URL(window.location.href);
   url.searchParams.set("type", watchState.type);
@@ -180,6 +612,13 @@ function syncUrlState() {
   }
   if (watchState.mode === "trailer") url.searchParams.set("trailer", "1");
   else url.searchParams.delete("trailer");
+  url.searchParams.set("player", watchState.playerType);
+  if (watchState.type !== "anime" && watchState.playerType === "cinelite") {
+    url.searchParams.set("source", "cinelite");
+  } else {
+    url.searchParams.set("source", `server:${watchState.serverIndex}`);
+  }
+  url.searchParams.delete("t");
   history.replaceState(null, "", url.toString());
 }
 
@@ -645,9 +1084,92 @@ function wireWatchControls(streamSeq) {
     });
     syncTextTracks();
 
-    video.addEventListener("play", () => updatePlayIcons(true));
-    video.addEventListener("pause", () => updatePlayIcons(false));
+    video.addEventListener("loadedmetadata", () => {
+      const duration = Number(video.duration);
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      watchState.progressSupported = true;
+      watchState.lastKnownDuration = duration;
+      const resumeAt = Math.max(0, Number(watchState.resumeSeconds) || 0);
+      if (resumeAt > 0 && video.currentTime < 1) {
+        video.currentTime = Math.min(resumeAt, Math.max(0, duration - 1));
+      }
+      setPlaybackStatus("Playback progress sync is ready.");
+    });
+    video.addEventListener("play", () => {
+      updatePlayIcons(true);
+      const context = watchState.renderedPlaybackContext;
+      if (context && watchState.progressSupported) {
+        ensureViewingSession(context).catch(() => {});
+        startPlaybackSaveTimer();
+      }
+    });
+    video.addEventListener("pause", () => {
+      updatePlayIcons(false);
+      saveCurrentPlaybackSnapshot();
+    });
+    video.addEventListener("ended", () => {
+      watchState.lastKnownCurrentTime = Number(video.duration) || watchState.lastKnownCurrentTime;
+      watchState.lastKnownDuration = Number(video.duration) || watchState.lastKnownDuration;
+      savePlaybackEntry(
+        watchState.renderedPlaybackContext,
+        watchState.lastKnownCurrentTime,
+        watchState.lastKnownDuration,
+        true,
+        { force: true }
+      );
+      const settings = window.APSettings?.get?.() || {};
+      if (settings.autoPlayNext !== false && (watchState.type === "tv" || watchState.type === "anime")) {
+        const nextEp = (watchState.episodes || []).find((ep) => Number(ep.episode_number) === Number(watchState.episode) + 1);
+        if (nextEp) {
+          const stage = $("#playerStage");
+          if (stage) {
+            stage.querySelector(".player-next-countdown")?.remove();
+            let remaining = Math.max(3, Number(settings.countdownSeconds) || 10);
+            const box = document.createElement("div");
+            box.className = "player-next-countdown";
+            const playNext = () => {
+              window.clearInterval(timerId);
+              box.remove();
+              const nextBtn = document.querySelector(`[data-player-episode="${nextEp.episode_number}"]`);
+              if (nextBtn) nextBtn.click();
+            };
+            box.innerHTML = `
+              <strong>Up Next: Episode ${nextEp.episode_number}</strong>
+              <span>Starting in <b data-cd>${remaining}</b>s</span>
+              <div class="player-next-actions">
+                <button type="button" class="btn-ghost" data-next-cancel>Cancel</button>
+                <button type="button" class="btn" data-next-now>Play Now</button>
+              </div>`;
+            stage.appendChild(box);
+            const timerId = window.setInterval(() => {
+              remaining -= 1;
+              const cdEl = box.querySelector("[data-cd]");
+              if (cdEl) cdEl.textContent = String(Math.max(0, remaining));
+              if (remaining <= 0) playNext();
+            }, 1000);
+            box.querySelector("[data-next-cancel]")?.addEventListener("click", () => {
+              window.clearInterval(timerId);
+              box.remove();
+            });
+            box.querySelector("[data-next-now]")?.addEventListener("click", playNext);
+          }
+        }
+      }
+    });
     video.addEventListener("timeupdate", () => {
+      const duration = Number(video.duration);
+      if (Number.isFinite(duration) && duration > 0) {
+        watchState.progressSupported = true;
+        watchState.lastKnownCurrentTime = Math.max(0, Number(video.currentTime) || 0);
+        watchState.lastKnownDuration = duration;
+        watchState.resumeSeconds = watchState.lastKnownCurrentTime;
+        savePlaybackEntry(
+          watchState.renderedPlaybackContext,
+          watchState.lastKnownCurrentTime,
+          duration,
+          watchState.lastKnownCurrentTime >= duration - 1
+        );
+      }
       if (!video.duration || !seek) return;
       const pct = (video.currentTime / video.duration) * 100;
       seek.value = String(pct);
@@ -752,6 +1274,7 @@ function renderSourcesAndDownloadsHtml() {
 
 function renderWatchPlayer() {
   destroyPlaybackResources();
+  watchState.renderId += 1;
   const host = $("#watchPlayerArea");
   const servers = getWatchServers();
   const stream = watchState.stream || { url: "", mode: "pending", subtitles: [] };
@@ -759,10 +1282,35 @@ function renderWatchPlayer() {
   const isAnime = watchState.type === "anime";
   const inTrailer = watchState.mode === "trailer" && Boolean(watchState.activeTrailerKey || watchState.trailerKey);
   const activeTrailerKey = watchState.activeTrailerKey || watchState.trailerKey;
+  const isCinelite = !isAnime && watchState.playerType === "cinelite" && !inTrailer;
+  const playbackContext = !inTrailer ? getPlaybackContext() : null;
+  const contextChanged = Boolean(watchState.renderedPlaybackContext && playbackContext?.playback_key !== watchState.renderedPlaybackContext.playback_key);
+  const playerChanged = watchState.renderedPlayerType && watchState.renderedPlayerType !== watchState.playerType;
+  if (contextChanged || playerChanged) {
+    watchState.progressSupported = false;
+    watchState.lastProgressSavedAt = 0;
+    window.clearInterval(watchState.progressSaveInterval);
+    watchState.progressSaveInterval = 0;
+  }
+  if (contextChanged) {
+    watchState.viewingSessionId = "";
+    watchState.viewingSessionKey = "";
+    watchState.viewingSessionPending = null;
+    if (watchState.progressLoadedForKey !== (playbackContext?.playback_key || "")) {
+      watchState.lastKnownCurrentTime = 0;
+      watchState.lastKnownDuration = 0;
+    }
+  }
+  watchState.renderedPlaybackContext = playbackContext;
+  watchState.renderedPlayerType = watchState.playerType;
 
-  const activeServerName = watchState.sourceKind === "direct"
+  const activeServerName = isCinelite
+    ? "Cinelite"
+    : watchState.playerType === "nexplay" && watchState.sourceKind === "direct"
     ? (watchState.directStreams[watchState.activeDirectIndex]?.name || "Direct MP4/HLS")
-    : (servers[watchState.serverIndex]?.name || "Player");
+    : watchState.playerType === "nexplay"
+      ? (servers[watchState.serverIndex]?.name || "NexPlay")
+      : "Player";
 
   const subTitle = inTrailer
     ? `${isAnime ? "Anime" : isSeries ? "TV Series" : "Movie"} · Official Trailer`
@@ -772,23 +1320,7 @@ function renderWatchPlayer() {
         ? `TV Series · S${watchState.season} E${watchState.episode}${watchState.episodeName ? ` — ${watchState.episodeName}` : ""} · ${activeServerName}`
         : `Movie${watchState.year ? ` · ${watchState.year}` : ""} · ${activeServerName}`;
 
-  const serverMenuItems = servers
-    .map((server, idx) => {
-      const active = !inTrailer && watchState.sourceKind === "embed" && idx === watchState.serverIndex;
-      const badge = server.badge ? `<span class="source-chip-badge">${esc(server.badge)}</span>` : "";
-      return `<button type="button" class="source-chip ${active ? "is-active" : ""}" role="menuitemradio" aria-checked="${active}" data-player-server="${idx}"><span>${esc(server.name || `Server ${idx + 1}`)}</span>${badge}</button>`;
-    })
-    .join("");
-  const topServerPill = `
-    <div class="source-dropdown">
-      <button type="button" class="player-server-pill is-active source-dropdown-trigger" id="topActiveSourceBtn" aria-haspopup="true" aria-expanded="false" aria-controls="sourceMenu">
-        <span class="source-dropdown-label">${esc(activeServerName)}</span>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-      </button>
-      <div class="source-dropdown-menu" id="sourceMenu" role="menu" aria-label="Choose a streaming server" hidden>
-        ${serverMenuItems}
-      </div>
-    </div>`;
+  const playerSourceSelector = sourceDropdownMarkup(inTrailer, isAnime);
 
   const backdropImg = watchState.backdrop
     ? `<img class="player-backdrop" src="${esc(getImgSrc(watchState.backdrop, "w1280"))}" alt="">`
@@ -796,17 +1328,30 @@ function renderWatchPlayer() {
 
   let stageMedia = "";
   let stageClass = "";
-  const isIframeLike = inTrailer || stream.mode === "iframe";
+  const isIframeLike = inTrailer || isCinelite || stream.mode === "iframe";
   const isNativePlayer = !inTrailer && (stream.mode === "video" || stream.mode === "hls");
 
-  if (inTrailer) {
+  if (isCinelite) {
     stageClass = "has-iframe";
-    stageMedia = `<iframe class="player-iframe" src="https://www.youtube-nocookie.com/embed/${esc(activeTrailerKey)}?autoplay=1&rel=0" title="${esc(watchState.title)} — Trailer" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+    stageMedia = `<iframe id="cinelitePlayerFrame" class="player-iframe" src="${esc(buildCineliteEmbedUrl())}" width="640" height="360" title="${esc(watchState.title)} - Cinelite player" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation" allowfullscreen></iframe>`;
+  } else if (inTrailer) {
+    stageClass = "has-iframe";
+    stageMedia = `<iframe class="player-iframe" src="https://www.youtube-nocookie.com/embed/${esc(activeTrailerKey)}?autoplay=1&rel=0" title="${esc(watchState.title)} — Trailer" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation" allowfullscreen></iframe>`;
   } else if (stream.mode === "iframe") {
     stageClass = "has-iframe";
-    stageMedia = `<iframe class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" referrerpolicy="origin" allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *" allowfullscreen="true" webkitallowfullscreen="true" mozallowfullscreen="true"></iframe>`;
+    stageMedia = `<iframe id="nexplayPlayerFrame" class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} — ${esc(activeServerName)}" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation" allowfullscreen></iframe>`;
   } else if (isNativePlayer) {
     stageClass = "has-video";
+    const settings = window.APSettings?.get?.() || {};
+    const prefSub = String(settings.subtitleLanguage || "English").toLowerCase();
+    if (prefSub === "off") {
+      watchState.ccEnabled = false;
+    } else if (stream.subtitles?.length && watchState.activeTrackIndex === 0) {
+      const matchedIdx = stream.subtitles.findIndex((t) =>
+        String(t.label || t.lang || "").toLowerCase().includes(prefSub.slice(0, 3))
+      );
+      if (matchedIdx >= 0) watchState.activeTrackIndex = matchedIdx;
+    }
     const tracks = (stream.subtitles || [])
       .map(
         (t, idx) =>
@@ -814,7 +1359,8 @@ function renderWatchPlayer() {
       )
       .join("");
     const corsAttr = stream.subtitles?.length ? ' crossorigin="anonymous"' : "";
-    const srcAttr = stream.mode === "video" ? ` src="${esc(stream.url)}" autoplay` : "";
+    const autoPlayAttr = settings.startPlayingRightAway === false ? "" : " autoplay";
+    const srcAttr = stream.mode === "video" ? ` src="${esc(stream.url)}"${autoPlayAttr}` : "";
     stageMedia = `
       <video id="playerVideo" class="player-video"${srcAttr}${corsAttr} playsinline>${tracks}</video>
       <div class="player-subtitles" id="playerSubtitles" aria-live="polite" hidden></div>`;
@@ -950,7 +1496,7 @@ function renderWatchPlayer() {
         </div>
       </div>
       <div class="player-top-actions">
-        ${topServerPill}
+        ${playerSourceSelector}
         ${trailerBtnMarkup}
       </div>
     </div>
@@ -960,6 +1506,7 @@ function renderWatchPlayer() {
       <div class="player-hud" id="playerHud" aria-live="polite" hidden></div>
       ${controlsHtml}
     </div>
+    ${!isAnime ? `<p class="playback-sync-note" id="playbackSyncNote" role="status" aria-live="polite">${esc(getPlaybackStatus())}</p>` : ""}
     <div class="player-action-bar" id="playerActionBar" role="toolbar" aria-label="Player actions">
       <div class="player-action-group">
         <button type="button" class="player-action-btn" id="likeBtn" aria-pressed="false">
@@ -1013,6 +1560,14 @@ function renderWatchPlayer() {
   `;
 
   wireWatchControls(watchState.seq);
+  setPlaybackStatus(getPlaybackStatus());
+  if (isCinelite) {
+    watchState.progressSupported = false;
+    if (watchState.lastKnownCurrentTime > 0) startPlaybackSaveTimer();
+  } else if (isNativePlayer) {
+    watchState.progressSupported = true;
+    startPlaybackSaveTimer();
+  }
 }
 
 function renderWatchDetails(d) {
@@ -1213,6 +1768,7 @@ function renderRecommendations(d) {
 }
 
 async function loadDirectEmbedStreams() {
+  if (watchState.playerType !== "nexplay") return;
   const baseUrl = getTmdbEmbedApiBase();
   if (!baseUrl || !watchState.id) return;
 
@@ -1255,6 +1811,15 @@ async function refreshWatchStream() {
   watchState.activeQualityKey = "auto";
   watchState.activeTrackIndex = 0;
 
+  if (watchState.type !== "anime" && watchState.playerType === "cinelite") {
+    watchState.sourceKind = "embed";
+    watchState.stream = { url: buildCineliteEmbedUrl(), mode: "iframe", provider: "cinelite", subtitles: [] };
+    watchState.isPlaying = true;
+    renderWatchPlayer();
+    rememberViewedTitle("Cinelite");
+    return;
+  }
+
   if (watchState.sourceKind === "direct") {
     const selected = watchState.directStreams[watchState.activeDirectIndex];
     if (selected) {
@@ -1268,7 +1833,9 @@ async function refreshWatchStream() {
 
   const servers = getWatchServers();
   const firstIndex = Math.min(watchState.serverIndex, Math.max(0, servers.length - 1));
-  for (let offset = 0; offset < servers.length; offset += 1) {
+  const autoSwitch = window.APSettings?.get?.()?.autoSwitchServers !== false;
+  const maxAttempts = autoSwitch ? servers.length : 1;
+  for (let offset = 0; offset < maxAttempts; offset += 1) {
     const serverIndex = (firstIndex + offset) % servers.length;
     const srv = servers[serverIndex];
     let stream = null;
@@ -1307,18 +1874,7 @@ async function refreshWatchStream() {
     watchState.isPlaying = true;
     syncUrlState();
     renderWatchPlayer();
-    window.APAuth?.recordViewedTitle?.({
-      id: watchState.id,
-      type: watchState.type,
-      title: watchState.title,
-      poster_path: watchState.details?.poster_path || "",
-      backdrop_path: watchState.backdrop || "",
-      year: watchState.year || "",
-      season: watchState.season,
-      episode: watchState.episode,
-      episodeName: watchState.episodeName || "",
-      server: servers[serverIndex]?.name || "Player"
-    });
+    rememberViewedTitle(servers[serverIndex]?.name || "Player");
     return;
   }
 
@@ -1327,6 +1883,51 @@ async function refreshWatchStream() {
   watchState.isPlaying = false;
   renderWatchPlayer();
   showGlitchToast();
+}
+
+function selectPlayerSource(sourceKey) {
+  if (sourceKey === "cinelite" && watchState.type !== "anime") {
+    if (activePlayerSourceKey() === sourceKey) return;
+    saveCurrentPlaybackSnapshot({ keepalive: true });
+    watchState.playerType = "cinelite";
+    watchState.serverIndex = 0;
+    watchState.sourceKind = "embed";
+    watchState.activeDirectIndex = -1;
+    watchState.mode = "stream";
+    savePreferredSource("cinelite");
+    syncUrlState();
+    refreshWatchStream();
+    return;
+  }
+
+  const directMatch = /^direct:(\d+)$/.exec(sourceKey);
+  if (directMatch) {
+    const directIndex = Number(directMatch[1]);
+    if (!watchState.directStreams[directIndex]) return;
+    saveCurrentPlaybackSnapshot({ keepalive: true });
+    if (watchState.type !== "anime") watchState.playerType = savePreferredPlayer("nexplay");
+    watchState.sourceKind = "direct";
+    watchState.activeDirectIndex = directIndex;
+    watchState.mode = "stream";
+    savePreferredSource(`server:${watchState.serverIndex}`);
+    syncUrlState();
+    refreshWatchStream();
+    return;
+  }
+
+  const serverMatch = /^server:(\d+)$/.exec(sourceKey);
+  if (!serverMatch) return;
+  const serverIndex = Number(serverMatch[1]);
+  if (!getWatchServers()[serverIndex] || activePlayerSourceKey() === sourceKey) return;
+  saveCurrentPlaybackSnapshot({ keepalive: true });
+  if (watchState.type !== "anime") watchState.playerType = savePreferredPlayer("nexplay");
+  watchState.serverIndex = serverIndex;
+  watchState.sourceKind = "embed";
+  watchState.activeDirectIndex = -1;
+  watchState.mode = "stream";
+  savePreferredSource(`server:${serverIndex}`);
+  syncUrlState();
+  refreshWatchStream();
 }
 
 async function loadWatchSeason(seasonNum) {
@@ -1351,6 +1952,7 @@ async function loadWatchSeason(seasonNum) {
       watchState.episode = firstEp.episode_number;
       watchState.episodeName = firstEp.name || "";
     }
+    await restorePlaybackProgress();
     syncUrlState();
     await refreshWatchStream();
     if (watchState.downloadDrawerOpen && getTmdbEmbedApiBase()) {
@@ -1377,6 +1979,11 @@ function syncHeaderNav() {
 function bindWatchEvents() {
   bindNavbarScroll();
   bindRowArrowClicks(document);
+  window.addEventListener("message", handleEmbedProgressMessage);
+  window.addEventListener("pagehide", () => saveCurrentPlaybackSnapshot({ keepalive: true }));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") saveCurrentPlaybackSnapshot({ keepalive: true });
+  });
 
   const navTabs = $("#navTabs");
   const syncPill = () => moveTabIndicator($(".tab.is-active", navTabs), true);
@@ -1430,8 +2037,8 @@ function bindWatchEvents() {
   });
 
   document.addEventListener("keydown", (e) => {
-    const menu = $("#sourceMenu");
-    const trigger = $("#topActiveSourceBtn");
+    const menu = $("#playerSourceMenu");
+    const trigger = $("#playerSourceTrigger");
     if (e.key === "Escape") {
       if (!menu || menu.hidden) return;
       menu.hidden = true;
@@ -1462,9 +2069,9 @@ function bindWatchEvents() {
   });
 
   document.addEventListener("click", (e) => {
-    const menu = $("#sourceMenu");
-    const trigger = $("#topActiveSourceBtn");
-    if (menu && !menu.hidden && !e.target.closest(".source-dropdown")) {
+    const menu = $("#playerSourceMenu");
+    const trigger = $("#playerSourceTrigger");
+    if (menu && !menu.hidden && !e.target.closest(".player-source-dropdown")) {
       menu.hidden = true;
       trigger?.setAttribute("aria-expanded", "false");
     }
@@ -1479,12 +2086,18 @@ function bindWatchEvents() {
       return;
     }
 
-    const sourceTrigger = e.target.closest("#topActiveSourceBtn");
+    const sourceTrigger = e.target.closest("#playerSourceTrigger");
     if (sourceTrigger) {
-      const sourceMenu = $("#sourceMenu");
+      const sourceMenu = $("#playerSourceMenu");
       const isExpanded = sourceTrigger.getAttribute("aria-expanded") === "true";
       if (sourceMenu) sourceMenu.hidden = isExpanded;
       sourceTrigger.setAttribute("aria-expanded", String(!isExpanded));
+      return;
+    }
+
+    const sourceOption = e.target.closest("[data-player-source]");
+    if (sourceOption) {
+      selectPlayerSource(sourceOption.dataset.playerSource);
       return;
     }
 
@@ -1595,10 +2208,11 @@ function bindWatchEvents() {
       const found = watchState.episodes.find((ep) => ep.episode_number === epNum);
       watchState.episodeName = found?.name || "";
       syncUrlState();
-      refreshWatchStream();
-      if (watchState.downloadDrawerOpen && getTmdbEmbedApiBase()) {
-        loadDirectEmbedStreams();
-      }
+      restorePlaybackProgress().then(() => refreshWatchStream()).then(() => {
+        if (watchState.downloadDrawerOpen && getTmdbEmbedApiBase() && watchState.playerType === "nexplay") {
+          loadDirectEmbedStreams();
+        }
+      });
       return;
     }
 
@@ -1697,14 +2311,16 @@ function bindWatchEvents() {
     } else if (k === "j" || e.key === "ArrowLeft") {
       if (video) {
         e.preventDefault();
-        const step = e.shiftKey ? 30 : 10;
+        const baseStep = Number(window.APSettings?.get?.()?.seekStepSeconds) || 10;
+        const step = e.shiftKey ? baseStep * 3 : baseStep;
         video.currentTime = Math.max(0, video.currentTime - step);
         showPlayerHud(`-${step}s`);
       }
     } else if (k === "l" || e.key === "ArrowRight") {
       if (video) {
         e.preventDefault();
-        const step = e.shiftKey ? 30 : 10;
+        const baseStep = Number(window.APSettings?.get?.()?.seekStepSeconds) || 10;
+        const step = e.shiftKey ? baseStep * 3 : baseStep;
         video.currentTime = Math.min(video.duration || 0, video.currentTime + step);
         showPlayerHud(`+${step}s`);
       }
@@ -1775,6 +2391,52 @@ async function initWatch() {
   const wantTrailer = params.get("trailer") === "1";
 
   watchState.type = type;
+  watchState.lightsOff = Boolean(window.APSettings?.get?.()?.theaterLightsOff);
+  const requestedPlayer = params.get("player");
+  const requestedSource = params.get("source");
+  const savedSource = getPreferredSource();
+  const sourceMatch = /^server:(\d+)$/.exec(requestedSource || "");
+  if (type !== "anime" && requestedSource === "cinelite") {
+    watchState.playerType = "cinelite";
+    watchState.serverIndex = 0;
+  } else if (sourceMatch && Number(sourceMatch[1]) < getWatchServers().length) {
+    watchState.playerType = type === "anime" ? savedSource.playerType : "nexplay";
+    watchState.serverIndex = Number(sourceMatch[1]);
+  } else if (requestedPlayer === "cinelite" && type !== "anime") {
+    watchState.playerType = "cinelite";
+    watchState.serverIndex = 0;
+  } else if (requestedPlayer === "nexplay" && type !== "anime") {
+    watchState.playerType = "nexplay";
+    watchState.serverIndex = savedSource.playerType === "nexplay" ? savedSource.serverIndex : 0;
+  } else {
+    const userSettings = window.APSettings?.get?.() || {};
+    const prefSrv = userSettings.preferredServer || "auto";
+    const servers = getWatchServers();
+    if (prefSrv === "last") {
+      watchState.playerType = savedSource.playerType;
+      watchState.serverIndex = savedSource.serverIndex;
+    } else if (prefSrv === "cinelite" && type !== "anime") {
+      watchState.playerType = "cinelite";
+      watchState.serverIndex = 0;
+    } else if (prefSrv !== "auto") {
+      const prefIdx = servers.findIndex((s) => s.name === prefSrv);
+      watchState.playerType = "nexplay";
+      watchState.serverIndex = prefIdx >= 0 ? prefIdx : 0;
+    } else if (type === "anime") {
+      const wantDub = userSettings.defaultAnimeAudio === "dub";
+      const audioIdx = wantDub ? servers.findIndex((s) => s.category === "dub") : 0;
+      watchState.playerType = "nexplay";
+      watchState.serverIndex = audioIdx >= 0 ? audioIdx : 0;
+    } else {
+      watchState.playerType = servers.length ? "nexplay" : "cinelite";
+      watchState.serverIndex = 0;
+    }
+  }
+  const requestedResumeRaw = params.get("t");
+  const requestedResume = requestedResumeRaw === null ? NaN : Number(requestedResumeRaw);
+  watchState.resumeOverride = Number.isFinite(requestedResume) && requestedResume >= 0
+    ? requestedResume
+    : null;
   watchState.downloadDrawerOpen = Boolean(getTmdbEmbedApiBase());
   syncHeaderNav();
 
@@ -1902,6 +2564,24 @@ async function initWatch() {
     } else if (type === "tv") {
       const seasons = (d.seasons || []).filter((s) => s.season_number > 0);
       watchState.seasons = seasons.length ? seasons : d.seasons || [];
+      if (!params.has("season") && !params.has("episode") && window.APAuth?.getCurrentUser?.()) {
+        try {
+          const records = await window.APAuth.getPlaybackProgress();
+          const latestEpisode = (Array.isArray(records) ? records : [])
+            .filter((entry) => entry.media_type === "tv" && String(entry.media_id) === String(rawId) && !entry.completion_status && Number(entry.current_time_seconds) > 0 && Number(entry.duration_seconds) > 0)
+            .sort((a, b) => new Date(b.last_watched_at || b.updated_at || 0) - new Date(a.last_watched_at || a.updated_at || 0))[0];
+          if (latestEpisode) {
+            const savedSeason = Number(latestEpisode.season_number);
+            const savedEpisode = Number(latestEpisode.episode_number);
+            if (savedSeason > 0 && savedEpisode > 0) {
+              watchState.season = savedSeason;
+              watchState.episode = savedEpisode;
+            }
+          }
+        } catch {
+          // Use the normal first episode if account progress is unavailable.
+        }
+      }
       if (watchState.seasons.length && !watchState.seasons.some((s) => s.season_number === watchState.season)) {
         watchState.season = watchState.seasons[0].season_number;
       }
@@ -1915,11 +2595,12 @@ async function initWatch() {
       }
     }
 
+    await restorePlaybackProgress();
     syncUrlState();
     renderWatchDetails(d);
     renderRecommendations(d);
     await refreshWatchStream();
-    if (getTmdbEmbedApiBase()) {
+    if (getTmdbEmbedApiBase() && watchState.playerType === "nexplay") {
       loadDirectEmbedStreams();
     }
   } catch {

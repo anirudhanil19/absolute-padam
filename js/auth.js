@@ -1,6 +1,14 @@
 /* Supabase-backed Auth, Profile & Viewed History Database */
 (() => {
   const LOCAL_SESSION_KEY = "ap_local_session_v1";
+  const playbackChannel = typeof BroadcastChannel === "function"
+    ? new BroadcastChannel("ap-playback-progress")
+    : null;
+
+  function notifyPlaybackChange() {
+    window.dispatchEvent(new Event("ap-playback-progress-updated"));
+    playbackChannel?.postMessage({ type: "updated" });
+  }
 
   function safeReadJson(key, fallback) {
     try {
@@ -51,10 +59,11 @@
     return { url, key };
   }
 
-  async function sbRpc(fnName, params = {}) {
+  async function sbRpc(fnName, params = {}, options = {}) {
     const { url, key } = getSupabaseConfig();
     const res = await fetch(`${url}/rest/v1/rpc/${fnName}`, {
       method: "POST",
+      keepalive: Boolean(options.keepalive),
       headers: {
         "Content-Type": "application/json",
         apikey: key
@@ -208,6 +217,71 @@
       p_episode_name: record.episodeName,
       p_server: record.server
     });
+  }
+
+  function getPlaybackSessionToken() {
+    const session = getSession();
+    return session?.token && getCurrentUser() ? session.token : "";
+  }
+
+  async function getPlaybackProgress() {
+    const token = getPlaybackSessionToken();
+    if (!token) return [];
+    const data = await sbRpc("ap_get_playback_progress", { p_token: token });
+    return Array.isArray(data) ? data : [];
+  }
+
+  async function getUserSettings() {
+    const token = getPlaybackSessionToken();
+    if (!token) return null;
+    const data = await sbRpc("ap_get_user_settings", { p_token: token });
+    return data && typeof data === "object" && Object.keys(data).length ? data : null;
+  }
+
+  async function saveUserSettings(settings) {
+    const token = getPlaybackSessionToken();
+    if (!token) return null;
+    return sbRpc("ap_save_user_settings", { p_token: token, p_settings: settings }, { keepalive: true });
+  }
+
+  async function savePlaybackProgress(entry, { keepalive = false } = {}) {
+    const token = getPlaybackSessionToken();
+    if (!token || !entry?.media_id || !entry?.title) return null;
+    const result = await sbRpc("ap_upsert_playback_progress", {
+      p_token: token,
+      p_entry: entry
+    }, { keepalive });
+    notifyPlaybackChange();
+    return result;
+  }
+
+  async function startViewingSession(entry) {
+    const token = getPlaybackSessionToken();
+    if (!token || !entry?.media_id || !entry?.title) return null;
+    const data = await sbRpc("ap_start_viewing_session", {
+      p_token: token,
+      p_entry: entry
+    });
+    notifyPlaybackChange();
+    return data?.id || null;
+  }
+
+  async function updateViewingSession(id, currentTimeSeconds, completionStatus = false, { keepalive = false } = {}) {
+    const token = getPlaybackSessionToken();
+    if (!token || !id) return null;
+    return sbRpc("ap_update_viewing_session", {
+      p_token: token,
+      p_session_id: id,
+      p_current_time_seconds: Math.max(0, Number(currentTimeSeconds) || 0),
+      p_completion_status: Boolean(completionStatus)
+    }, { keepalive });
+  }
+
+  async function getViewingSessions() {
+    const token = getPlaybackSessionToken();
+    if (!token) return [];
+    const data = await sbRpc("ap_get_viewing_sessions", { p_token: token });
+    return Array.isArray(data) ? data : [];
   }
 
   async function clearMyHistory() {
@@ -365,12 +439,35 @@
     }
     const user = getCurrentUser();
     if (!user) {
-      host.innerHTML = `<button type="button" class="nav-signin-btn" id="navSignInBtn">Sign In</button>`;
+      host.innerHTML = `
+        <a class="nav-settings-btn" href="profile.html#settings" title="Settings" aria-label="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </a>
+        <button type="button" class="nav-signin-btn" id="navSignInBtn" aria-label="Sign In" title="Sign In">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+            <circle cx="12" cy="7" r="4"/>
+          </svg>
+          <span class="nav-signin-label">Sign In</span>
+        </button>`;
       return;
     }
     const avatar = user.photo
       ? `<img class="nav-avatar-img" src="${esc(user.photo)}" alt="">`
       : `<span class="nav-avatar-fallback">${esc((user.username || "?")[0].toUpperCase())}</span>`;
+    if ($("#continueWatching")) {
+      host.innerHTML = `<div class="nav-profile-menu-wrap">
+        <a class="nav-profile-pill" id="navProfilePill" href="profile.html" title="${esc(user.username)}" aria-label="${esc(user.username)} — Profile &amp; Watch History" aria-haspopup="true" aria-expanded="false" aria-controls="profileContinuePopover">${avatar}</a>
+        <section class="profile-continue-popover" id="profileContinuePopover" aria-label="Continue Watching" hidden>
+          <h2>Continue Watching</h2>
+          <div id="profileContinueList"><p class="profile-continue-empty">Loading your titles…</p></div>
+        </section>
+      </div>`;
+      return;
+    }
     host.innerHTML = `
       <a class="nav-profile-pill" href="profile.html" title="${esc(user.username)} — Profile &amp; Watch History" aria-label="${esc(user.username)} — Profile &amp; Watch History">
         ${avatar}
@@ -393,6 +490,13 @@
     signOut,
     updateProfile,
     recordViewedTitle,
+    getPlaybackProgress,
+    getUserSettings,
+    saveUserSettings,
+    savePlaybackProgress,
+    startViewingSession,
+    updateViewingSession,
+    getViewingSessions,
     clearMyHistory,
     getAdminUsers,
     openAuthModal,

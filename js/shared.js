@@ -165,6 +165,10 @@ function getWatchUrl(id, type = "movie", options = {}) {
   if (safeType === "tv" && options.season) params.set("season", String(options.season));
   if ((safeType === "tv" || safeType === "anime") && options.episode) params.set("episode", String(options.episode));
   if (options.trailer) params.set("trailer", "1");
+  if (options.player === "cinelite" || options.player === "nexplay") params.set("player", options.player);
+  if (Number.isFinite(Number(options.resumeSeconds)) && Number(options.resumeSeconds) > 0) {
+    params.set("t", String(Number(options.resumeSeconds)));
+  }
   return `watch.html?${params.toString()}`;
 }
 
@@ -1264,10 +1268,284 @@ function showGlitchToast(message = "SORRY CONTENT ILLA") {
       selectSuggestion(item);
     });
 
+    let activeSearchAnim = null;
+    const setMobileSearchOpen = (open) => {
+      const nav = form.closest(".nav");
+      if (window.innerWidth > 720) {
+        form.classList.toggle("is-mobile-open", open);
+        nav?.classList.toggle("is-mobile-search-open", open);
+        return;
+      }
+      if (open === form.classList.contains("is-mobile-open")) return;
+      if (activeSearchAnim) {
+        activeSearchAnim.cancel();
+        activeSearchAnim = null;
+      }
+
+      if (open) {
+        const btnRect = form.getBoundingClientRect();
+        form.classList.add("is-mobile-open");
+        nav?.classList.add("is-mobile-search-open");
+        const openRect = form.getBoundingClientRect();
+        const originX = (btnRect.left + btnRect.width / 2) - openRect.left;
+        const sx = Math.max(0.08, btnRect.width / Math.max(1, openRect.width));
+        const sy = Math.max(0.5, btnRect.height / Math.max(1, openRect.height));
+        form.style.transformOrigin = `${originX}px center`;
+        activeSearchAnim = form.animate(
+          [
+            { transform: `scale(${sx}, ${sy})`, opacity: 0.85 },
+            { transform: "scale(1.015, 1.02)", opacity: 1, offset: 0.72 },
+            { transform: "scale(1, 1)", opacity: 1 }
+          ],
+          { duration: 380, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+        );
+        activeSearchAnim.onfinish = () => {
+          activeSearchAnim = null;
+          form.style.transformOrigin = "";
+        };
+      } else {
+        const openRect = form.getBoundingClientRect();
+        form.classList.remove("is-mobile-open");
+        nav?.classList.remove("is-mobile-search-open");
+        const btnRect = form.getBoundingClientRect();
+        form.classList.add("is-mobile-open");
+        nav?.classList.add("is-mobile-search-open");
+        const originX = (btnRect.left + btnRect.width / 2) - openRect.left;
+        const sx = Math.max(0.08, btnRect.width / Math.max(1, openRect.width));
+        const sy = Math.max(0.5, btnRect.height / Math.max(1, openRect.height));
+        form.style.transformOrigin = `${originX}px center`;
+        activeSearchAnim = form.animate(
+          [
+            { transform: "scale(1, 1)", opacity: 1 },
+            { transform: `scale(${sx}, ${sy})`, opacity: 0.85 }
+          ],
+          { duration: 260, easing: "cubic-bezier(0.32, 0, 0.24, 1)", fill: "forwards" }
+        );
+        activeSearchAnim.onfinish = () => {
+          activeSearchAnim?.cancel();
+          activeSearchAnim = null;
+          form.style.transformOrigin = "";
+          form.classList.remove("is-mobile-open");
+          nav?.classList.remove("is-mobile-search-open");
+        };
+      }
+    };
+
     document.addEventListener("click", (e) => {
-      if (!e.target.closest("#searchForm")) closeMenu();
+      if (!e.target.closest("#searchForm")) {
+        closeMenu();
+        setMobileSearchOpen(false);
+      }
+    });
+
+    form.addEventListener("click", (e) => {
+      if (window.innerWidth <= 720 && !form.classList.contains("is-mobile-open")) {
+        e.preventDefault();
+        setMobileSearchOpen(true);
+        window.setTimeout(() => input.focus(), 60);
+      }
+    });
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        setMobileSearchOpen(false);
+        input.blur();
+      }
     });
   }
 
   initSearchTypeahead();
+})();
+
+/* User Playback & Look Settings */
+(() => {
+  const SETTINGS_KEY = "ap_settings_v1";
+  const DEFAULT_ACCENT_HEX = "#ff1728";
+  const LEGACY_ACCENT_MAP = {
+    red: "#ff1728",
+    violet: "#8b5cf6",
+    indigo: "#6366f1",
+    rose: "#f43f8c",
+    cyan: "#06b6d4",
+    emerald: "#10b981",
+    amber: "#f59e0b",
+    blue: "#2583ff",
+    lime: "#84cc16"
+  };
+
+  function resolveAccentHex(value) {
+    const raw = String(value || "").trim().toLowerCase();
+    if (/^#[0-9a-f]{6}$/.test(raw)) return raw;
+    if (LEGACY_ACCENT_MAP[raw]) return LEGACY_ACCENT_MAP[raw];
+    return DEFAULT_ACCENT_HEX;
+  }
+
+  function deriveAccentPalette(value) {
+    const hex = resolveAccentHex(value);
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const toHex = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+    const mix = (c, target, t) => c + (target - c) * t;
+    const bright = `#${toHex(mix(r, 255, 0.24))}${toHex(mix(g, 255, 0.24))}${toHex(mix(b, 255, 0.24))}`;
+    const deep = `#${toHex(mix(r, 0, 0.28))}${toHex(mix(g, 0, 0.28))}${toHex(mix(b, 0, 0.28))}`;
+    return {
+      hex,
+      label: hex === DEFAULT_ACCENT_HEX ? "Neon Red" : hex.toUpperCase(),
+      accent: hex,
+      bright,
+      deep,
+      soft: `rgba(${r}, ${g}, ${b}, 0.16)`,
+      glow: `rgba(${r}, ${g}, ${b}, 0.46)`
+    };
+  }
+
+  const DEFAULTS = {
+    autoPlayNext: true,
+    autoSwitchServers: true,
+    startPlayingRightAway: true,
+    resumePlayback: true,
+    theaterLightsOff: false,
+    seekStepSeconds: 10,
+    countdownSeconds: 10,
+    preferredServer: "auto",
+    defaultAnimeAudio: "sub",
+    subtitleLanguage: "English",
+    accentColor: DEFAULT_ACCENT_HEX,
+    animations: true,
+    compactDensity: false,
+    showCardRatings: true,
+    showCardYears: true,
+    saveWatchHistory: true,
+    syncPlaybackProgress: true
+  };
+
+  function getSettings() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+      return { ...DEFAULTS, ...(raw && typeof raw === "object" ? raw : {}) };
+    } catch {
+      return { ...DEFAULTS };
+    }
+  }
+
+  function ensureWordmarkFilter(hexColor, isDefaultRed) {
+    if (isDefaultRed || !document.body) return "none";
+    const rgb = (hexColor || "#ff1728").match(/[\da-f]{2}/gi);
+    if (!rgb || rgb.length < 3) return "none";
+    const ra = Math.min(1, (parseInt(rgb[0], 16) / 255) * 1.12);
+    const ga = Math.min(1, (parseInt(rgb[1], 16) / 255) * 1.12);
+    const ba = Math.min(1, (parseInt(rgb[2], 16) / 255) * 1.12);
+    const matrix = [
+      ra.toFixed(4), (1 - ra).toFixed(4), "0 0 0",
+      ga.toFixed(4), (1 - ga).toFixed(4), "0 0 0",
+      ba.toFixed(4), (1 - ba).toFixed(4), "0 0 0",
+      "0 0 0 1 0"
+    ].join(" ");
+    let svg = document.getElementById("apWordmarkFilterSvg");
+    if (!svg) {
+      svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.id = "apWordmarkFilterSvg";
+      svg.setAttribute("width", "0");
+      svg.setAttribute("height", "0");
+      svg.setAttribute("aria-hidden", "true");
+      svg.style.cssText = "position:absolute;width:0;height:0;pointer-events:none;overflow:hidden";
+      svg.innerHTML = `<defs><filter id="apWordmarkFilter" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${matrix}"/></filter></defs>`;
+      document.body.appendChild(svg);
+    } else {
+      const fe = svg.querySelector("feColorMatrix");
+      if (fe) fe.setAttribute("values", matrix);
+    }
+    return "url(#apWordmarkFilter)";
+  }
+
+  function applyLook(s = getSettings()) {
+    const rootEl = document.documentElement;
+    rootEl.classList.toggle("reduce-animations", s.animations === false);
+    rootEl.classList.toggle("compact-density", s.compactDensity === true);
+    rootEl.classList.toggle("hide-card-ratings", s.showCardRatings === false);
+    rootEl.classList.toggle("hide-card-years", s.showCardYears === false);
+    const palette = deriveAccentPalette(s.accentColor);
+    const wordmarkFilter = ensureWordmarkFilter(palette.bright || palette.accent, palette.hex === DEFAULT_ACCENT_HEX);
+    [rootEl, document.body].filter(Boolean).forEach((target) => {
+      target.style.setProperty("--accent", palette.accent);
+      target.style.setProperty("--accent-bright", palette.bright);
+      target.style.setProperty("--accent-deep", palette.deep);
+      target.style.setProperty("--accent-soft", palette.soft);
+      target.style.setProperty("--accent-glow", palette.glow);
+      target.style.setProperty("--accent-logo-filter", wordmarkFilter);
+    });
+    const rgb = palette.accent.match(/[\da-f]{2}/gi).map((v) => parseInt(v, 16) / 255);
+    const max = Math.max(...rgb), min = Math.min(...rgb), delta = max - min;
+    let hue = 0;
+    if (delta) {
+      hue = max === rgb[0] ? ((rgb[1] - rgb[2]) / delta) % 6 : max === rgb[1] ? (rgb[2] - rgb[0]) / delta + 2 : (rgb[0] - rgb[1]) / delta + 4;
+      hue = (hue * 60 + 360) % 360;
+    }
+    [rootEl, document.body].filter(Boolean).forEach((target) => target.style.setProperty("--accent-hue-shift", `${hue - 357}deg`));
+  }
+
+  function setSettings(partial) {
+    const next = { ...getSettings(), ...(partial || {}) };
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+      if (settingsUserId) {
+        localStorage.setItem(`${SETTINGS_KEY}:${settingsUserId}`, JSON.stringify(next));
+      }
+    } catch {}
+    applyLook(next);
+    document.dispatchEvent(new CustomEvent("ap-settings-change", { detail: next }));
+    if (window.APAuth?.getCurrentUser?.()) {
+      window.APAuth.saveUserSettings(next).catch((error) => document.dispatchEvent(new CustomEvent("ap-settings-save-error", { detail: { message: error?.message || "Could not sync settings." } })));
+    }
+    return next;
+  }
+
+  let settingsUserId = null;
+  document.addEventListener("ap-auth-change", async (event) => {
+    const user = event.detail?.user || null;
+    const id = user?.id ? String(user.id) : null;
+    if (id === settingsUserId) return;
+    settingsUserId = id;
+    const key = id ? `${SETTINGS_KEY}:${id}` : SETTINGS_KEY;
+    let local = {};
+    try { local = JSON.parse(localStorage.getItem(key) || "{}"); } catch {}
+    if (!id) {
+      const settings = { ...DEFAULTS, ...local };
+      applyLook(settings);
+      document.dispatchEvent(new CustomEvent("ap-settings-change", { detail: settings }));
+      return;
+    }
+    try {
+      const remote = await window.APAuth.getUserSettings();
+      const settings = { ...DEFAULTS, ...(remote || local) };
+      localStorage.setItem(key, JSON.stringify(settings));
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      applyLook(settings);
+      document.dispatchEvent(new CustomEvent("ap-settings-change", { detail: settings }));
+      if (!remote) await window.APAuth.saveUserSettings(settings);
+    } catch { applyLook({ ...DEFAULTS, ...local }); }
+  });
+
+  applyLook();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => applyLook(), { once: true });
+  }
+
+  document.addEventListener("click", (e) => {
+    const toggle = e.target.closest("[data-creator-toggle]");
+    if (!toggle) return;
+    const isDefault = toggle.textContent.trim() === "GhostWoolfie";
+    toggle.textContent = isDefault ? "Anirudh Anil" : "GhostWoolfie";
+  });
+
+  window.APSettings = {
+    DEFAULT_ACCENT_HEX,
+    DEFAULTS,
+    resolveAccentHex,
+    deriveAccentPalette,
+    get: getSettings,
+    set: setSettings,
+    applyLook
+  };
 })();

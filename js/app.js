@@ -31,6 +31,7 @@ function syncBrowseUrl() {
   else url.searchParams.delete("lang");
   if (state.query) url.searchParams.set("q", state.query);
   else url.searchParams.delete("q");
+  if (state.tab !== "categories") url.searchParams.delete("route");
   history.replaceState(null, "", url.toString());
 }
 
@@ -329,27 +330,30 @@ function renderGenreBar(renderedRows) {
 }
 
 function discoverRouteUrl(route) {
-  return `discover.html?route=${encodeURIComponent(route)}`;
+  return `./?tab=categories&route=${encodeURIComponent(route)}`;
 }
 
-function buildDiscoveryPosterCard({ href, title, sub, logoPath, simpleIcon, hydrateType, hydrateId, shortLogo, accent, gradient, categoryIcon }) {
-  const initialSrc = simpleIcon
+function buildDiscoveryPosterCard({ href, title, sub, logoPath, simpleIcon, hydrateType, hydrateId, shortLogo, accent, gradient, categoryIcon, brand }) {
+  const localLogoAsset = String(logoPath || "").startsWith("assets/") || String(logoPath || "").startsWith("/assets/");
+  const transparentBrand = brand === "dc" || brand === "jurassic";
+  const initialSrc = logoPath
+    ? (localLogoAsset ? (String(logoPath).startsWith("/") ? logoPath : `/${logoPath}`) : getImgSrc(logoPath, "w300"))
+    : simpleIcon
     ? `https://cdn.simpleicons.org/${encodeURIComponent(simpleIcon)}/ffffff`
-    : logoPath
-    ? getImgSrc(logoPath, "w300")
+    : "";
+  const fallbackSrc = simpleIcon
+    ? `https://cdn.simpleicons.org/${encodeURIComponent(simpleIcon)}/${encodeURIComponent(String(accent || "ffffff").replace(/^#/, ""))}`
     : "";
 
   const logoHtml = categoryIcon
     ? `<div class="disc-poster-logo is-icon">${categoryIcon}</div>`
-    : `<div class="disc-poster-logo" style="--card-accent:${esc(accent || "#e50914")}">
-        ${initialSrc
-          ? `<img loading="lazy" src="${esc(initialSrc)}" alt="${esc(title)}" data-logo-img onerror="this.style.display='none';this.nextElementSibling.hidden=false">`
-          : ""}
+    : `<div class="disc-poster-logo" data-logo-brand="${esc(brand || "generic")}" style="--card-accent:${esc(accent || "#e50914")}">
+        <img loading="lazy" ${initialSrc ? `src="${esc(initialSrc)}"` : "hidden"} alt="" data-logo-img ${localLogoAsset ? "data-brand-logo" : ""} ${fallbackSrc ? `data-fallback="${esc(fallbackSrc)}"` : ""} onerror="if(this.dataset.fallback&amp;&amp;this.dataset.fallbackTried!==&#39;1&#39;){this.dataset.fallbackTried=&#39;1&#39;;this.src=this.dataset.fallback}else{this.hidden=true;this.nextElementSibling.hidden=false}">
         <span class="disc-poster-wordmark" ${initialSrc ? "hidden" : ""}>${esc(shortLogo || title)}</span>
       </div>`;
 
   return `
-    <a class="card disc-poster-card" href="${esc(href)}" ${hydrateType && hydrateId ? `data-hydrate-type="${esc(hydrateType)}" data-hydrate-id="${esc(hydrateId)}"` : ""} aria-label="${esc(title)}">
+    <a class="card disc-poster-card${transparentBrand ? " is-transparent-brand" : ""}" href="${esc(href)}" style="--card-accent:${esc(accent || "#e50914")}" ${hydrateType && hydrateId ? `data-hydrate-type="${esc(hydrateType)}" data-hydrate-id="${esc(hydrateId)}"` : ""} aria-label="${esc(title)}">
       <div class="card-frame">
         <div class="card-media">
           <div class="card-poster" style="background:${gradient || "linear-gradient(160deg, #171720 0%, #09090d 100%)"}">
@@ -365,13 +369,13 @@ function buildDiscoveryPosterCard({ href, title, sub, logoPath, simpleIcon, hydr
     </a>`;
 }
 
-function renderScrollerRow(id, title, viewAllHref, viewAllLabel, cardsHtml) {
+function renderScrollerRow(id, title, viewAllHref, viewAllLabel, cardsHtml, titleHref = "") {
   return `
     <section class="row" id="${esc(id)}" aria-label="${esc(title)}">
       <div class="row-head">
         <h2 class="row-title">
           <span class="row-bar" aria-hidden="true"></span>
-          <span>${esc(title)}</span>
+          ${titleHref ? `<a class="row-title-link" href="${esc(titleHref)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a>` : `<span>${esc(title)}</span>`}
         </h2>
         ${viewAllHref ? `<a class="pill-btn" href="${esc(viewAllHref)}">${esc(viewAllLabel || "View All")}</a>` : ""}
       </div>
@@ -408,8 +412,7 @@ const CATEGORY_ICONS = {
   upcoming: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>'
 };
 
-async function hydrateDiscoveryLogos() {
-  const container = $("#rows");
+async function hydrateDiscoveryLogos(container = $("#rows")) {
   if (!container) return;
 
   // 1. Hydrate TMDB watch provider logos for Streaming Platforms
@@ -432,6 +435,7 @@ async function hydrateDiscoveryLogos() {
         const wm = el.querySelector(".disc-poster-wordmark");
         if (img) {
           img.src = getImgSrc(lp, "w300");
+          img.hidden = false;
           img.style.display = "";
           if (wm) wm.hidden = true;
         }
@@ -458,8 +462,10 @@ async function hydrateDiscoveryLogos() {
       const wm = el.querySelector(".disc-poster-wordmark");
       if (img) {
         img.src = getImgSrc(logoPath, "w300");
+        img.hidden = false;
         img.style.display = "";
         img.classList.add("is-tmdb-logo");
+        img.dataset.fallbackTried = "";
         if (wm) wm.hidden = true;
       }
     })
@@ -486,31 +492,33 @@ function buildCategoriesSection() {
     hydrateId: String(p.providerId),
     shortLogo: p.shortLogo || p.name,
     accent: p.accent,
-    gradient: p.gradient
+    gradient: p.gradient,
+    brand: p.slug
   })).join("");
 
   const universeCards = universes.map((u) => buildDiscoveryPosterCard({
     href: discoverRouteUrl(`/universes/${u.slug}`),
     title: u.name,
     sub: u.hasTimeline ? "Franchise · Timeline" : "Franchise",
-    logoPath: u.poster,
-    hydrateType: u.companyId ? "company" : u.logoMovieId ? "movie-logo" : "",
+    logoPath: u.logoUrl,
+    hydrateType: u.logoUrl ? "" : u.companyId ? "company" : u.logoMovieId ? "movie-logo" : "",
     hydrateId: String(u.companyId || u.logoMovieId || ""),
     shortLogo: u.shortLogo || u.name,
     accent: u.accent,
-    gradient: u.gradient
+    gradient: u.slug === "dc" || u.slug === "jurassic" ? "transparent" : u.gradient,
+    brand: u.slug
   })).join("");
 
   const studioCards = studios.map((s) => buildDiscoveryPosterCard({
     href: discoverRouteUrl(`/studios/${s.slug}`),
     title: s.name,
     sub: "Animation Studio",
-    logoPath: s.poster,
     hydrateType: "company",
     hydrateId: String(s.companyId),
-    shortLogo: s.name,
+    shortLogo: s.shortLogo || s.name,
     accent: s.accent,
-    gradient: s.gradient
+    gradient: s.gradient,
+    brand: s.slug
   })).join("");
 
   const categoryCards = moreCats.map((c) => buildDiscoveryPosterCard({
@@ -522,10 +530,37 @@ function buildCategoriesSection() {
     gradient: c.gradient
   })).join("");
 
+  const sportsPhotos = [
+    "photo-1508098682722-e99c43a406b2",
+    "photo-1519861531473-9200262188bf",
+    "photo-1461896836934-ffe607ba8211",
+    "photo-1517649763962-0c623066013b",
+    "photo-1504450758481-7338eba7524a",
+    "photo-1531415074968-036ba1b8a7a6"
+  ];
+  const sportsCard = (source, index) => `
+    <a class="card sports-stream-card" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(source.name)} in a new tab">
+      <div class="card-frame"><div class="card-media"><div class="card-poster" style="--sports-photo:url('https://images.unsplash.com/${sportsPhotos[(index * 5 + 2) % sportsPhotos.length]}?auto=format&fit=crop&w=600&q=82');background-image:linear-gradient(180deg,rgba(4,8,14,.04) 10%,rgba(4,8,14,.86) 100%),var(--sports-photo);background-size:cover;background-position:center">
+        <span class="sports-stream-shade" aria-hidden="true"></span>
+        <span class="sports-stream-mark" aria-hidden="true">${esc(source.name.slice(0, 1).toUpperCase())}</span>
+        <span class="card-overlay"><span class="card-action primary">Open source <span aria-hidden="true">↗</span></span></span>
+      </div></div></div>
+      <span class="t">${esc(source.name)}</span><span class="sub">Sports stream</span>
+    </a>`;
+  const sportsSources = data.SPORTS_STREAMS || [];
+  const sportsCards = [
+    ...sportsSources.slice(0, 10).map(sportsCard),
+    `<a class="card sports-stream-card sports-stream-all" href="${esc(discoverRouteUrl("/sports-streams"))}" data-discover-link="/sports-streams" aria-label="Show all sports streams">
+      <div class="card-frame"><div class="card-media"><div class="card-poster"><span class="sports-stream-all-icon" aria-hidden="true">+</span><span class="card-overlay"><span class="card-action primary">See all sources</span></span></div></div></div>
+      <span class="t">Show All</span><span class="sub">${sportsSources.length} sources</span>
+    </a>`
+  ].join("");
+
   return [
     renderScrollerRow("home-platforms", "Streaming Platforms", discoverRouteUrl("/platforms"), "View All", platformCards),
     renderScrollerRow("home-universes", "Cinematic Universes", discoverRouteUrl("/universes"), "View All", universeCards),
     renderScrollerRow("home-studios", "Animation Studios", discoverRouteUrl("/animation"), "Animation Hub", studioCards),
+    renderScrollerRow("home-sports-streams", "Sports Streams", "", "", sportsCards, "https://fmhy.net/video#live-sports"),
     renderScrollerRow("home-categories", "All Categories", discoverRouteUrl("/categories"), "Category Hub", categoryCards)
   ].join("");
 }
@@ -679,6 +714,220 @@ function renderRows(renderedRows) {
   observeRowsForGenreBar();
 }
 
+let continueLoadSeq = 0;
+let continueHiddenByUser = false;
+
+function continueCardMarkup(item) {
+  const mediaType = item.media_type === "tv" ? "tv" : "movie";
+  const currentTime = Math.max(0, Number(item.current_time_seconds) || 0);
+  const duration = Math.max(0, Number(item.duration_seconds) || 0);
+  if (!duration || !currentTime) return "";
+  const percent = Math.min(100, Math.max(0, (currentTime / duration) * 100));
+  const episodeLabel = mediaType === "tv"
+    ? `S${item.season_number} E${item.episode_number}${item.episode_title ? ` · ${esc(item.episode_title)}` : ""}`
+    : "Movie";
+  const poster = item.poster_path
+    ? `<img loading="lazy" decoding="async" src="${esc(getImgSrc(item.poster_path, "w342"))}" alt="">`
+    : "";
+  const href = getWatchUrl(item.media_id, mediaType, {
+    season: item.season_number,
+    episode: item.episode_number,
+    player: String(item.player_name || "").toLowerCase().includes("nex") ? "nexplay" : "cinelite",
+    resumeSeconds: currentTime
+  });
+  const title = String(item.title || "Untitled");
+
+  return `
+    <a class="continue-card" href="${esc(href)}" aria-label="Resume ${esc(title)}${mediaType === "tv" ? `, ${episodeLabel}` : ""} at ${esc(formatClock(currentTime))}">
+      <div class="continue-poster">
+        ${poster}
+        <span class="continue-progress-track" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(percent)}"><span class="continue-progress-value" style="width:${percent}%"></span></span>
+      </div>
+      <span class="continue-card-copy">
+        <strong class="continue-card-title">${esc(title)}</strong>
+        <span class="continue-card-episode">${episodeLabel}</span>
+        <span class="continue-card-time">${esc(formatClock(currentTime))} of ${esc(formatClock(duration))}</span>
+      </span>
+    </a>`;
+}
+
+function updateContinueControls() {
+  const track = $("#continueTrack");
+  const controls = $("#continueControls");
+  if (!track || !controls) return;
+  const hasOverflow = track.scrollWidth > track.clientWidth + 8;
+  controls.hidden = !hasOverflow;
+  const left = controls.querySelector('[data-continue-scroll="-1"]');
+  const right = controls.querySelector('[data-continue-scroll="1"]');
+  if (left) left.disabled = track.scrollLeft <= 4;
+  if (right) right.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4;
+}
+
+async function loadContinueWatching() {
+  const section = $("#continueWatching");
+  const status = $("#continueStatus");
+  const track = $("#continueTrack");
+  if (!section || !status || !track) return;
+
+  const isHome = state.tab === "home" && !state.query;
+  if (!isHome || continueHiddenByUser) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = true;
+
+  const seq = ++continueLoadSeq;
+  const user = window.APAuth?.getCurrentUser?.();
+  if (!user) {
+    track.innerHTML = "";
+    status.textContent = "";
+    updateContinueControls();
+    return;
+  }
+
+  status.textContent = "Loading your playback progress…";
+  try {
+    const records = await window.APAuth.getPlaybackProgress();
+    if (seq !== continueLoadSeq || !section.isConnected || continueHiddenByUser || state.tab !== "home" || state.query) return;
+    const unfinished = getUnfinishedProgress(records);
+    const cards = unfinished.map(continueCardMarkup).join("");
+    track.innerHTML = cards;
+    section.hidden = !cards;
+    status.textContent = cards ? "Pick up where you left off." : "";
+    track.scrollLeft = 0;
+    updateContinueControls();
+  } catch {
+    if (seq !== continueLoadSeq) return;
+    track.innerHTML = "";
+    section.hidden = true;
+    status.textContent = "";
+    updateContinueControls();
+  }
+}
+
+function bindContinueWatching() {
+  const track = $("#continueTrack");
+  const main = $("#mainContent");
+  if (!track || !main) return;
+  $("#hideContinueWatching")?.addEventListener("click", () => {
+    continueHiddenByUser = true;
+    $("#continueWatching").hidden = true;
+  });
+  track.addEventListener("scroll", updateContinueControls, { passive: true });
+  main.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-continue-scroll]");
+    if (!button) return;
+    const direction = Number(button.dataset.continueScroll) || 1;
+    track.scrollBy({
+      left: direction * Math.max(track.clientWidth * 0.82, 220),
+      behavior: reducedMotion() ? "auto" : "smooth"
+    });
+  });
+  window.addEventListener("resize", updateContinueControls, { passive: true });
+  window.addEventListener("ap-playback-progress-updated", loadContinueWatching);
+  document.addEventListener("ap-auth-change", loadContinueWatching);
+  if (typeof BroadcastChannel === "function") {
+    const channel = new BroadcastChannel("ap-playback-progress");
+    channel.addEventListener("message", (event) => {
+      if (event.data?.type === "updated") loadContinueWatching();
+    });
+  }
+  bindProfileContinueWatching();
+}
+
+let profileContinueLoaded = false;
+let profileContinueLoading = false;
+let profileContinueDirty = true;
+
+function getUnfinishedProgress(records) {
+  return (Array.isArray(records) ? records : [])
+    .filter((record) => !record.completion_status && Number(record.duration_seconds) > 0 && Number(record.current_time_seconds) > 0)
+    .sort((a, b) => new Date(b.last_watched_at || b.updated_at || 0) - new Date(a.last_watched_at || a.updated_at || 0));
+}
+
+function profileContinueMarkup(item) {
+  const mediaType = item.media_type === "tv" ? "tv" : "movie";
+  const currentTime = Math.max(0, Number(item.current_time_seconds) || 0);
+  const duration = Math.max(0, Number(item.duration_seconds) || 0);
+  const percent = duration ? Math.min(100, Math.max(0, currentTime / duration * 100)) : 0;
+  const href = getWatchUrl(item.media_id, mediaType, {
+    season: item.season_number,
+    episode: item.episode_number,
+    player: String(item.player_name || "").toLowerCase().includes("nex") ? "nexplay" : "cinelite",
+    resumeSeconds: currentTime
+  });
+  const subtitle = mediaType === "tv"
+    ? `S${item.season_number} E${item.episode_number}${item.episode_title ? ` · ${item.episode_title}` : ""}`
+    : `${formatClock(currentTime)} watched`;
+  const poster = item.poster_path
+    ? `<img loading="lazy" src="${esc(getImgSrc(item.poster_path, "w185"))}" alt="">`
+    : `<span aria-hidden="true">▶</span>`;
+  return `<a class="profile-continue-item" href="${esc(href)}">
+    <span class="profile-continue-poster">${poster}<span style="width:${percent}%"></span></span>
+    <span class="profile-continue-copy"><strong>${esc(item.title || "Untitled")}</strong><small>${esc(subtitle)}</small></span>
+  </a>`;
+}
+
+async function refreshProfileContinueWatching() {
+  const list = $("#profileContinueList");
+  if (!list || profileContinueLoading || !window.APAuth?.getCurrentUser?.()) return;
+  profileContinueLoading = true;
+  try {
+    const records = await window.APAuth.getPlaybackProgress();
+    const latest = getUnfinishedProgress(records).slice(0, 3);
+    list.innerHTML = latest.length
+      ? latest.map(profileContinueMarkup).join("")
+      : `<p class="profile-continue-empty">No unfinished titles yet.</p>`;
+    profileContinueLoaded = true;
+    profileContinueDirty = false;
+  } catch {
+    list.innerHTML = `<p class="profile-continue-empty">Playback history is unavailable.</p>`;
+  } finally {
+    profileContinueLoading = false;
+  }
+}
+
+function setProfileContinueOpen(open) {
+  const wrap = $(".nav-profile-menu-wrap");
+  const pill = $("#navProfilePill");
+  const popover = $("#profileContinuePopover");
+  if (!wrap || !pill || !popover) return;
+  popover.hidden = !open;
+  pill.setAttribute("aria-expanded", String(open));
+  if (open && (!profileContinueLoaded || profileContinueDirty)) refreshProfileContinueWatching();
+}
+
+function bindProfileContinueWatching() {
+  const host = $("#navAccountHost");
+  if (!host || host.dataset.continueBound) return;
+  host.dataset.continueBound = "true";
+  host.addEventListener("pointerover", (event) => {
+    const wrap = event.target.closest(".nav-profile-menu-wrap");
+    if (!wrap || (event.relatedTarget && wrap.contains(event.relatedTarget))) return;
+    setProfileContinueOpen(true);
+  });
+  host.addEventListener("pointerout", (event) => {
+    const wrap = event.target.closest(".nav-profile-menu-wrap");
+    if (!wrap || (event.relatedTarget && wrap.contains(event.relatedTarget))) return;
+    setProfileContinueOpen(false);
+  });
+  host.addEventListener("focusin", (event) => {
+    if (event.target.closest(".nav-profile-menu-wrap")) setProfileContinueOpen(true);
+  });
+  host.addEventListener("focusout", (event) => {
+    const wrap = event.target.closest(".nav-profile-menu-wrap");
+    if (wrap && (!event.relatedTarget || !wrap.contains(event.relatedTarget))) setProfileContinueOpen(false);
+  });
+  window.addEventListener("ap-playback-progress-updated", () => {
+    profileContinueDirty = true;
+    if (!$("#profileContinuePopover")?.hidden) refreshProfileContinueWatching();
+  });
+  document.addEventListener("ap-auth-change", () => {
+    profileContinueLoaded = false;
+    profileContinueDirty = true;
+  });
+}
+
 let rowObserver = null;
 function observeRowsForGenreBar() {
   if (rowObserver) rowObserver.disconnect();
@@ -705,15 +954,15 @@ async function loadCatalog() {
   stopHeroAutoplay();
 
   if (state.tab === "categories") {
+    $("#browseView").hidden = true;
+    $("#discoverRoot").hidden = false;
     state.heroSlides = [];
     state.catalogKey = targetKey;
     $("#hero").hidden = true;
     $("#genreBar").hidden = true;
-    $("#rows").hidden = false;
+    $("#rows").hidden = true;
     $("#results").hidden = true;
-    $("#rows").innerHTML = `<div class="categories-tab-wrap">${buildCategoriesSection()}${buildTimelinesSection()}</div>`;
-    setupRowScrollers($("#rows"));
-    hydrateDiscoveryLogos();
+    window.APDiscover?.renderRoute();
     return;
   }
 
@@ -989,12 +1238,14 @@ async function search(q) {
   $("#clearSearch").hidden = !q;
 
   const home = !q;
+  $("#continueWatching").hidden = true;
   $("#hero").hidden = !home || !state.heroSlides.length;
   $("#genreBar").hidden = !home || !$("#genreBar").children.length;
   $("#rows").hidden = !home;
   $("#results").hidden = home;
 
   if (home) {
+    loadContinueWatching();
     if (state.catalogKey !== `${state.tab}:${state.lang}`) {
       loadCatalog();
     } else {
@@ -1256,6 +1507,8 @@ function closeModal(immediate = false) {
 function applyTabUi(nextTab, immediate = false) {
   state.tab = nextTab;
   const isAnime = nextTab === "anime";
+  const continueSection = $("#continueWatching");
+  if (continueSection) continueSection.hidden = true;
   document.documentElement.classList.toggle("is-anime-sakura", isAnime);
   document.body.classList.toggle("is-anime-sakura", isAnime);
   const langDropdown = $("#langDropdown");
@@ -1272,6 +1525,12 @@ function applyTabUi(nextTab, immediate = false) {
 function setActiveTab(nextTab) {
   if (state.tab === nextTab) return;
   applyTabUi(nextTab);
+  if (nextTab === "categories") {
+    window.APDiscover?.navigate("/categories");
+    return;
+  }
+  $("#browseView").hidden = false;
+  $("#discoverRoot").hidden = true;
   syncBrowseUrl();
 
   if (state.query) {
@@ -1334,6 +1593,7 @@ function bindEvents() {
     const activeTab = $(".tab.is-active", $("#navTabs"));
     moveTabIndicator(activeTab, true);
     $$(".scroller", $("#rows")).forEach(updateRowArrows);
+    $$(".scroller", $("#discoverRoot")).forEach(updateRowArrows);
   });
 
   $("#navTabs").addEventListener("click", (e) => {
@@ -1511,6 +1771,7 @@ function bindEvents() {
 
 function init() {
   bindEvents();
+  bindContinueWatching();
 
   const params = new URLSearchParams(window.location.search);
   const tabParam = params.get("tab");
@@ -1519,6 +1780,10 @@ function init() {
 
   if (tabParam === "movies" || tabParam === "tv" || tabParam === "anime" || tabParam === "categories" || tabParam === "home") {
     applyTabUi(tabParam, true);
+  }
+  if (tabParam === "categories" || params.has("route")) {
+    $("#browseView").hidden = true;
+    $("#discoverRoot").hidden = false;
   }
   if (langParam && LANGUAGES[langParam]) {
     applyLangUi(langParam);
@@ -1538,6 +1803,7 @@ function init() {
     $("#q").value = queryParam;
     search(queryParam);
   } else {
+    loadContinueWatching();
     loadCatalog();
   }
 }

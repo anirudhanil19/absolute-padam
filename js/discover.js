@@ -10,26 +10,24 @@
     const qRoute = url.searchParams.get("route");
     if (qRoute) return qRoute.replace(/\/+$/, "") || "/categories";
     const p = url.pathname.replace(/\/+$/, "") || "/categories";
-    if (p === "/discover.html") return "/categories";
     return p;
   }
 
   function navigate(path) {
     const clean = path.startsWith("/") ? path : `/${path}`;
     const url = new URL(window.location.href);
-    if (url.pathname.endsWith("discover.html") || window.location.protocol === "file:") {
-      url.searchParams.set("route", clean);
-      history.pushState({ path: clean }, "", url.toString());
-    } else {
-      history.pushState({ path: clean }, "", clean);
-    }
+    url.searchParams.set("tab", "categories");
+    url.searchParams.set("route", clean);
+    history.pushState({ path: clean }, "", url.toString());
+    $("#browseView").hidden = true;
+    root.hidden = false;
     window.scrollTo({ top: 0, behavior: "smooth" });
     renderRoute();
   }
 
   function routeHref(path) {
     const clean = path.startsWith("/") ? path : `/${path}`;
-    return `discover.html?route=${encodeURIComponent(clean)}`;
+    return `./?tab=categories&route=${encodeURIComponent(clean)}`;
   }
 
   function sbConfig() {
@@ -202,26 +200,41 @@
   /* ── Route: /categories ───────────────────────────────────────────────── */
   async function viewCategories() {
     document.title = "Categories — Absolute Padam";
+    root.classList.add("is-category-hub");
+    root.innerHTML = typeof buildCategoriesSection === "function" ? buildCategoriesSection() : "";
+    if (typeof setupRowScrollers === "function") setupRowScrollers(root);
+    if (typeof hydrateDiscoveryLogos === "function") hydrateDiscoveryLogos(root);
+  }
+
+  function sportsStreamCard(source, index) {
+    const photos = [
+      "photo-1508098682722-e99c43a406b2", "photo-1519861531473-9200262188bf",
+      "photo-1461896836934-ffe607ba8211", "photo-1517649763962-0c623066013b",
+      "photo-1504450758481-7338eba7524a", "photo-1531415074968-036ba1b8a7a6"
+    ];
+    const photo = photos[(index * 5 + 2) % photos.length];
+    return `<a class="sports-stream-card" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(source.name)} in a new tab">
+      <span class="sports-stream-art" style="--sports-photo:url('https://images.unsplash.com/${photo}?auto=format&amp;fit=crop&amp;w=700&amp;q=82')">
+        <span class="sports-stream-shade" aria-hidden="true"></span><span class="sports-stream-mark" aria-hidden="true">${esc(source.name.slice(0, 1).toUpperCase())}</span>
+        <span class="sports-stream-open">Open source <span aria-hidden="true">↗</span></span>
+      </span>
+      <span class="sports-stream-card-name">${esc(source.name)}</span><span class="sports-stream-card-meta">Sports stream</span>
+    </a>`;
+  }
+
+  function viewSportsStreams() {
+    document.title = "Sports Streams — Absolute Padam";
+    const sources = DATA.SPORTS_STREAMS || [];
     root.innerHTML = `
       ${renderHero({
-        crumbs: [{ label: "Categories" }],
-        title: "Explore by Category",
-        subtitle: "Browse streaming platforms, interconnected cinematic universes, animation studios, documentaries, genres, and world cinema."
+        crumbs: [{ label: "Categories", href: "/categories" }, { label: "Sports Streams" }],
+        badge: "Sports Streams",
+        title: "Sports Streams",
+        subtitle: "Browse the full directory of sports streaming sources.",
+        gradient: "linear-gradient(135deg, #092019 0%, #07120e 55%, #07070a 100%)",
+        accent: "#33c98b"
       })}
-      <div class="disc-container">
-        <div class="disc-cat-grid">
-          ${DATA.MAIN_CATEGORIES.map((c) => `
-            <a class="disc-cat-card" href="${esc(routeHref(c.route))}" data-discover-link="${esc(c.route)}" style="--card-accent:${esc(c.accent)}; --card-grad:${c.gradient}">
-              <img class="disc-cat-bg" src="${esc(getImgSrc(c.backdrop, "w780"))}" alt="" loading="lazy">
-              <div class="disc-cat-scrim"></div>
-              <div class="disc-cat-body">
-                <h3>${esc(c.title)}</h3>
-                <p>${esc(c.subtitle)}</p>
-                <span class="disc-cat-cta">Explore &rsaquo;</span>
-              </div>
-            </a>`).join("")}
-        </div>
-      </div>`;
+      <div class="disc-container sports-streams-page"><div class="sports-streams-grid">${sources.map(sportsStreamCard).join("")}</div></div>`;
   }
 
   /* ── Route: /platforms & /platforms/:slug ─────────────────────────────── */
@@ -381,61 +394,51 @@
   }
 
   /* ── Special DC Discovery Hub ─────────────────────────────────────────── */
+  const dcMediaCache = new Map();
+  function parseDcEntry(value) {
+    const [title, year, type, queryTitle] = String(value).split("|");
+    return { title, queryTitle: queryTitle || title, year: Number(year) || 0, type: type === "tv" ? "tv" : "movie" };
+  }
+
+  async function findDcTitle(entry) {
+    const searchTitle = entry.queryTitle || entry.title;
+    const cacheKey = `${entry.type}:${searchTitle}:${entry.year}`;
+    if (dcMediaCache.has(cacheKey)) return dcMediaCache.get(cacheKey);
+    let item = null;
+    try {
+      const params = { query: searchTitle };
+      if (entry.year) params[entry.type === "tv" ? "first_air_date_year" : "year"] = entry.year;
+      const result = await tmdb(`/search/${entry.type}`, params);
+      const candidates = (result.results || []).filter((candidate) => candidate.poster_path);
+      const normalizeTitle = (candidate) => String(candidate.title || candidate.name || "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+      const wanted = normalizeTitle({ title: searchTitle });
+      const exactMatches = candidates.filter((candidate) => normalizeTitle(candidate) === wanted);
+      const inYear = (candidate) => String(candidate.release_date || candidate.first_air_date || "").startsWith(String(entry.year));
+      const hit = exactMatches.find(inYear) || candidates.find(inYear) || exactMatches[0] || candidates[0];
+      if (hit) item = { ...normalize(hit, entry.type), _title: entry.title, _year: entry.year ? String(entry.year) : normalize(hit, entry.type)._year };
+    } catch {}
+    dcMediaCache.set(cacheKey, item);
+    return item;
+  }
+
+  async function hydrateDcGroup(group) {
+    const entries = group.entries.map(parseDcEntry);
+    const results = [];
+    for (let offset = 0; offset < entries.length; offset += 6) {
+      const batch = await Promise.all(entries.slice(offset, offset + 6).map(findDcTitle));
+      results.push(...batch.filter(Boolean));
+    }
+    return results;
+  }
+
   async function viewDcHub(uni) {
-    document.title = "DC Universe Hub — Absolute Padam";
+    document.title = "DC Universe Hub - Absolute Padam";
     renderSkeletonView("Loading DC Universe Hub...");
     const seq = ++routeSeq;
-    const sp = uni.specialSections;
-
-    const hydrateBucket = async (bucket) => {
-      const [m, t, q] = await Promise.all([
-        hydrateMediaList((bucket.movieIds || []).map((id) => ({ media_id: id, media_type: "movie" }))),
-        hydrateMediaList((bucket.tvIds || []).map((id) => ({ media_id: id, media_type: "tv" }))),
-        Promise.all(
-          (bucket.queries || []).map(async (entry) => {
-            try {
-              const res = await tmdb(`/search/${entry.type}`, { query: entry.query });
-              const hit = (res.results || []).find((x) => x.poster_path);
-              return hit ? normalize(hit, entry.type) : null;
-            } catch {
-              return null;
-            }
-          })
-        ).then((arr) => arr.filter(Boolean))
-      ]);
-      const seen = new Set();
-      return [...m, ...t, ...q].filter((x) => {
-        const k = `${x._type}:${x.id}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-      });
-    };
-
-    const [dcuList, dceuList, elseworldsList, arrowverseList] = await Promise.all([
-      hydrateBucket(sp.dcu),
-      hydrateBucket(sp.dceu),
-      hydrateBucket(sp.elseworlds),
-      hydrateBucket(sp.arrowverse)
-    ]);
-    if (seq !== routeSeq) return;
-
-    let activeTab = "dcu";
-    const renderDcBody = () => {
-      const host = $("#dcTabHost");
-      if (!host) return;
-      if (activeTab === "dcu") {
-        host.innerHTML = renderRowSection("DC Universe (DCU) — Chapter One: Gods and Monsters", dcuList);
-      } else if (activeTab === "dceu") {
-        host.innerHTML = renderRowSection("DC Extended Universe (DCEU)", dceuList);
-      } else if (activeTab === "elseworlds") {
-        host.innerHTML = renderRowSection("DC Elseworlds", elseworldsList);
-      } else {
-        host.innerHTML = renderRowSection("Arrowverse — CW Multiverse", arrowverseList);
-      }
-    };
+    const groups = uni.dcSubcategories || [];
 
     root.innerHTML = `
+      <div class="dc-discovery-hub">
       ${renderHero({
         crumbs: [
           { label: "Categories", href: "/categories" },
@@ -446,166 +449,174 @@
         title: "DC Universe",
         subtitle: uni.tagline,
         gradient: uni.gradient,
-        accent: uni.accent,
+        accent: "#0877d1",
         backdrop: uni.backdrop,
         actionsHtml: `<a class="btn" href="${esc(routeHref("/timelines/dc"))}" data-discover-link="/timelines/dc">Open DC Timeline</a>`
       })}
       <div class="disc-container">
-        <div class="disc-tabs" role="tablist" id="dcTabs">
-          <button type="button" class="disc-tab is-active" data-dc-tab="dcu">DC Universe (DCU)</button>
-          <button type="button" class="disc-tab" data-dc-tab="dceu">DC Extended Universe (DCEU)</button>
-          <button type="button" class="disc-tab" data-dc-tab="elseworlds">DC Elseworlds</button>
-          <button type="button" class="disc-tab" data-dc-tab="arrowverse">Arrowverse</button>
+        <div id="dcSections" aria-live="polite">
+          ${groups.map((group) => `
+            <section class="disc-section dc-category-section" data-dc-group="${esc(group.slug)}" aria-label="${esc(group.name)}">
+              <div class="disc-section-head"><h2>${esc(group.name)}</h2></div>
+              <div class="disc-empty dc-category-status" role="status">Titles load as you browse this section.</div>
+            </section>`).join("")}
         </div>
-        <div id="dcTabHost"></div>
+      </div>
       </div>`;
 
-    renderDcBody();
-    $("#dcTabs")?.addEventListener("click", (e) => {
-      const tab = e.target.closest("[data-dc-tab]");
-      if (!tab) return;
-      activeTab = tab.dataset.dcTab;
-      $$("#dcTabs .disc-tab").forEach((b) => b.classList.toggle("is-active", b === tab));
-      renderDcBody();
+    const pendingSections = [];
+    let activeLoads = 0;
+    const pumpSectionQueue = () => {
+      while (activeLoads < 2 && pendingSections.length) {
+        const section = pendingSections.shift();
+        activeLoads += 1;
+        loadGroup(section).finally(() => {
+          activeLoads -= 1;
+          pumpSectionQueue();
+        });
+      }
+    };
+    const queueGroup = (section) => {
+      if (section.dataset.queued === "true") return;
+      section.dataset.queued = "true";
+      pendingSections.push(section);
+      pumpSectionQueue();
+    };
+    const sectionObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver((observations) => {
+      observations.forEach((observation) => {
+        if (!observation.isIntersecting) return;
+        const section = observation.target;
+        sectionObserver.unobserve(section);
+        queueGroup(section);
+      });
+    }, { rootMargin: "500px 0px" }) : null;
+    const loadGroup = async (section) => {
+      const group = groups.find((entry) => entry.slug === section.dataset.dcGroup);
+      if (!group || section.dataset.loaded === "true") return;
+      section.dataset.loaded = "true";
+      const status = section.querySelector(".dc-category-status");
+      if (status) status.textContent = `Loading ${group.name} titles...`;
+      const items = await hydrateDcGroup(group);
+      if (seq !== routeSeq || !section.isConnected) return;
+      section.innerHTML = `
+        <div class="disc-section-head"><h2>${esc(group.name)}</h2></div>
+        ${items.length
+          ? `<div class="disc-grid">${items.map((item) => card(item)).join("")}</div>`
+          : `<div class="disc-empty"><p>No matching titles are currently available in the catalog.</p></div>`}`;
+      if (typeof hydrateDiscoveryLogos === "function") hydrateDiscoveryLogos(section);
+    };
+    $$("#dcSections [data-dc-group]").forEach((section) => {
+      if (sectionObserver) sectionObserver.observe(section);
+      else queueGroup(section);
     });
   }
 
-  /* ── Special Marvel Discovery Hub ─────────────────────────────────────── */
+  function parseMarvelEntry(value) {
+    const [title, year, type, tag] = String(value).split("|");
+    return { title, year: Number.parseInt(year, 10) || 0, type: type === "tv" ? "tv" : "movie", tag: tag || "" };
+  }
+
+  async function hydrateMarvelSection(section) {
+    const entries = String(section.entries || "").split(";").filter(Boolean).map(parseMarvelEntry);
+    const items = [];
+    for (let offset = 0; offset < entries.length; offset += 6) {
+      const batch = await Promise.all(entries.slice(offset, offset + 6).map(async (entry) => {
+        const hit = await findDcTitle(entry);
+        if (!hit) return null;
+        return {
+          ...hit,
+          _title: `${entry.title}${entry.tag ? ` - ${entry.tag}` : ""}`,
+          _year: entry.year ? String(entry.year) : hit._year
+        };
+      }));
+      items.push(...batch.filter(Boolean));
+    }
+    return items;
+  }
+
   async function viewMarvelHub(uni) {
-    document.title = "Marvel Discovery Hub — Absolute Padam";
-    renderSkeletonView("Loading Marvel Discovery Hub...");
+    document.title = "Marvel Universe Hub - Absolute Padam";
+    renderSkeletonView("Loading Marvel Universe Hub...");
     const seq = ++routeSeq;
-    const sp = uni.specialSections;
+    const groups = uni.marvelSubcategories || [];
+    let activeGroup = groups[0]?.slug || "";
+    let activeSectionKey = "";
+    const cache = new Map();
 
-    const [mcuMovies, mcuSeries, phase6Series, netflixMarvel, otherMarvel, tlEntries] = await Promise.all([
-      hydrateMediaList(sp.mcuMovies.map((id) => ({ media_id: id, media_type: "movie" }))),
-      hydrateMediaList(sp.mcuSeries.map((id) => ({ media_id: id, media_type: "tv" }))),
-      Promise.all(
-        (sp.phase6Queries || []).map(async (q) => {
-          try {
-            const res = await tmdb(`/search/${q.type}`, { query: q.query });
-            const hit = (res.results || []).find((x) => x.poster_path) || (res.results || [])[0];
-            if (!hit || !hit.poster_path) return null;
-            return {
-              ...normalize(hit, q.type),
-              _tl: { phase: "Phase 6", release_order: 100, chrono_order: 100 }
-            };
-          } catch {
-            return null;
-          }
-        })
-      ).then((arr) => arr.filter(Boolean)),
-      hydrateMediaList(sp.netflixMarvel.map((id) => ({ media_id: id, media_type: "tv" }))),
-      hydrateMediaList(sp.otherMarvel.map((id) => ({ media_id: id, media_type: "movie" }))),
-      sbSelect("ap_timeline_entries", "timeline_slug=eq.marvel&order=chrono_order.asc")
-    ]);
-    if (seq !== routeSeq) return;
-
-    const spiderGroups = await Promise.all(
-      sp.spiderMan.map(async (g) => ({
-        group: g.group,
-        items: await hydrateMediaList(g.ids.map((id) => ({ media_id: id, media_type: "movie" })))
-      }))
-    );
-    const xMenGroups = await Promise.all(
-      sp.xMen.map(async (g) => ({
-        group: g.group,
-        items: await hydrateMediaList(g.ids.map((id) => ({ media_id: id, media_type: "movie" })))
-      }))
-    );
-    if (seq !== routeSeq) return;
-
-    const phaseMap = new Map(tlEntries.map((e) => [`${e.media_type}:${e.media_id}`, e]));
-    let activeSection = "mcu";
-    let mcuOrder = "release";
-    let mcuPhase = "all";
+    const getSections = (group) => group?.sagas
+      ? group.sagas.flatMap((saga) => saga.phases.map((phase) => ({ ...phase, saga: saga.name, key: `${saga.name}:${phase.name}` })))
+      : (group?.sections || []).map((section) => ({ ...section, key: section.name }));
 
     const renderMarvelBody = () => {
+      const group = groups.find((entry) => entry.slug === activeGroup);
       const host = $("#marvelTabHost");
-      if (!host) return;
-      if (activeSection === "mcu") {
-        let mcuList = [...mcuMovies, ...mcuSeries, ...phase6Series].map((it) => ({
-          ...it,
-          _tl: it._tl || phaseMap.get(`${it._type}:${it.id}`) || null
-        }));
-        if (mcuPhase !== "all") {
-          mcuList = mcuList.filter((it) => it._tl?.phase === mcuPhase);
-        }
-        if (mcuOrder === "chrono") {
-          mcuList.sort((a, b) => (a._tl?.chrono_order || 999) - (b._tl?.chrono_order || 999));
-        } else {
-          mcuList.sort((a, b) => (a._tl?.release_order || 999) - (b._tl?.release_order || 999));
-        }
-        const phases = ["all", "Phase 1", "Phase 2", "Phase 3", "Phase 4", "Phase 5", "Phase 6"];
-        host.innerHTML = `
-          <div class="disc-subbar">
-            <div class="disc-pills">
-              <button type="button" class="disc-pill ${mcuOrder === "release" ? "is-active" : ""}" data-mcu-order="release">Release Order</button>
-              <button type="button" class="disc-pill ${mcuOrder === "chrono" ? "is-active" : ""}" data-mcu-order="chrono">Chronological Story Order</button>
-            </div>
-            <div class="disc-pills">
-              ${phases.map((p) => `<button type="button" class="disc-pill ${mcuPhase === p ? "is-active" : ""}" data-mcu-phase="${esc(p)}">${p === "all" ? "All Phases" : esc(p)}</button>`).join("")}
-            </div>
-          </div>
-          ${renderMediaGrid(mcuList)}`;
-      } else if (activeSection === "netflix") {
-        host.innerHTML = renderRowSection("Netflix Marvel — The Defenders Saga", netflixMarvel);
-      } else if (activeSection === "spiderman") {
-        host.innerHTML = spiderGroups.map((g) => renderRowSection(g.group, g.items)).join("");
-      } else if (activeSection === "xmen") {
-        host.innerHTML = xMenGroups.map((g) => renderRowSection(g.group, g.items)).join("");
-      } else {
-        host.innerHTML = renderRowSection("Other Marvel Adaptations", otherMarvel);
+      if (!group || !host) return;
+      const sections = getSections(group);
+      if (!sections.some((section) => section.key === activeSectionKey)) activeSectionKey = sections[0]?.key || "";
+      const phaseTabs = sections.map((section) => `<button type="button" class="disc-pill marvel-section-tab${section.key === activeSectionKey ? " is-active" : ""}" role="tab" aria-selected="${section.key === activeSectionKey}" data-marvel-phase="${esc(section.key)}">${section.saga ? `<small>${esc(section.saga)}</small>` : ""}${esc(section.name)}</button>`).join("");
+      host.innerHTML = `
+        <div class="marvel-section-tabs" role="tablist" aria-label="${esc(group.name)} sections">${phaseTabs}</div>
+        <div id="marvelEntriesHost" aria-live="polite"></div>`;
+      const activeSection = sections.find((section) => section.key === activeSectionKey);
+      const entryHost = $("#marvelEntriesHost");
+      if (!activeSection || !entryHost) return;
+      const cached = cache.get(`${group.slug}:${activeSection.key}`);
+      if (cached) {
+        entryHost.innerHTML = cached.length ? renderMediaGrid(cached) : `<div class="disc-empty"><p>These titles are not currently available in the catalog.</p></div>`;
+        return;
       }
+      entryHost.innerHTML = `<div class="disc-empty"><p>Loading ${esc(activeSection.name)} titles...</p></div>`;
+      hydrateMarvelSection(activeSection).then((items) => {
+        if (seq !== routeSeq || activeGroup !== group.slug || activeSectionKey !== activeSection.key || !entryHost.isConnected) return;
+        cache.set(`${group.slug}:${activeSection.key}`, items);
+        entryHost.innerHTML = items.length ? renderMediaGrid(items) : `<div class="disc-empty"><p>These titles are not currently available in the catalog.</p></div>`;
+      });
     };
 
     root.innerHTML = `
+      <div class="marvel-discovery-hub">
       ${renderHero({
         crumbs: [
           { label: "Categories", href: "/categories" },
           { label: "Cinematic Universes & Studios", href: "/universes" },
           { label: "Marvel" }
         ],
-        badge: "Special Franchise Hub",
+        badge: "Marvel Multiverse",
         title: "Marvel Universe",
-        subtitle: uni.tagline,
+        subtitle: "Browse Marvel films and series by cinematic universe, saga, and release phase.",
         gradient: uni.gradient,
         accent: uni.accent,
         backdrop: uni.backdrop,
-        actionsHtml: `<a class="btn" href="${esc(routeHref("/timelines/marvel"))}" data-discover-link="/timelines/marvel">Open Interactive MCU Timeline</a>`
+        actionsHtml: `<a class="btn" href="${esc(routeHref("/timelines/marvel"))}" data-discover-link="/timelines/marvel">Open Marvel Timeline</a><a class="btn marvel-doomsday-btn" href="road-to-doomsday.html">Road to Doomsday</a>`
       })}
       <div class="disc-container">
-        <div class="disc-tabs" role="tablist" id="marvelTabs">
-          <button type="button" class="disc-tab is-active" data-marvel-tab="mcu">A. Main MCU</button>
-          <button type="button" class="disc-tab" data-marvel-tab="netflix">B. Netflix Marvel</button>
-          <button type="button" class="disc-tab" data-marvel-tab="spiderman">C. Spider-Man Movies</button>
-          <button type="button" class="disc-tab" data-marvel-tab="xmen">D. X-Men Universe</button>
-          <button type="button" class="disc-tab" data-marvel-tab="other">E. Other Marvel</button>
+        <div class="disc-tabs marvel-universe-tabs" role="tablist" id="marvelTabs" aria-label="Marvel universes">
+          ${groups.map((group, index) => `<button type="button" class="disc-tab${index === 0 ? " is-active" : ""}" role="tab" aria-selected="${index === 0}" data-marvel-tab="${esc(group.slug)}"${group.earth ? ` data-earth="${esc(group.earth)}" title="${esc(group.earth)}"` : ""}>${esc(group.name)}${group.earth ? `<span class="marvel-earth-tooltip" aria-hidden="true">${esc(group.earth)}</span>` : ""}</button>`).join("")}
         </div>
         <div id="marvelTabHost"></div>
+      </div>
       </div>`;
 
-    renderMarvelBody();
-    root.addEventListener("click", (e) => {
-      const tab = e.target.closest("[data-marvel-tab]");
+    root.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-marvel-tab]");
       if (tab) {
-        activeSection = tab.dataset.marvelTab;
-        $$("#marvelTabs .disc-tab").forEach((b) => b.classList.toggle("is-active", b === tab));
+        activeGroup = tab.dataset.marvelTab;
+        activeSectionKey = "";
+        $$("#marvelTabs .disc-tab").forEach((button) => {
+          const selected = button === tab;
+          button.classList.toggle("is-active", selected);
+          button.setAttribute("aria-selected", String(selected));
+        });
         renderMarvelBody();
         return;
       }
-      const ord = e.target.closest("[data-mcu-order]");
-      if (ord) {
-        mcuOrder = ord.dataset.mcuOrder;
-        renderMarvelBody();
-        return;
-      }
-      const ph = e.target.closest("[data-mcu-phase]");
-      if (ph) {
-        mcuPhase = ph.dataset.mcuPhase;
+      const phase = event.target.closest("[data-marvel-phase]");
+      if (phase) {
+        activeSectionKey = phase.dataset.marvelPhase;
         renderMarvelBody();
       }
     });
+    renderMarvelBody();
   }
 
   /* ── Route: /studios & /studios/:slug ─────────────────────────────────── */
@@ -1266,6 +1277,56 @@
   }
 
   /* ── Route: /timelines & /timelines/:slug ─────────────────────────────── */
+  const timelineLogoCache = new Map();
+  const timelineLogoSrc = (logo) => String(logo || "").startsWith("/assets/") ? logo : getImgSrc(logo, "w500");
+  const timelineUniverse = (slug) => (DATA.UNIVERSES || []).find((universe) => universe.timelineSlug === slug || universe.slug === slug) || null;
+  async function getTimelineLogo(timeline, universe) {
+    const directLogo = timeline.logo_url || timeline.logo_path || universe?.logoUrl;
+    if (directLogo) return directLogo;
+    const cacheKey = `${universe?.companyId || ""}:${universe?.logoMovieId || universe?.movieIds?.[0] || ""}`;
+    if (timelineLogoCache.has(cacheKey)) return timelineLogoCache.get(cacheKey);
+    const request = (async () => {
+      if (universe?.companyId) {
+        const company = await tmdb(`/company/${universe.companyId}`).catch(() => null);
+        if (company?.logo_path) return company.logo_path;
+      }
+      const movieId = universe?.logoMovieId || universe?.movieIds?.[0];
+      if (movieId) {
+        const images = await tmdb(`/movie/${movieId}/images`).catch(() => null);
+        if (typeof pickBestLogo === "function") return pickBestLogo(images?.logos, { original_language: "en" }, "en") || "";
+        return images?.logos?.find((logo) => logo.file_path)?.file_path || "";
+      }
+      return "";
+    })();
+    timelineLogoCache.set(cacheKey, request);
+    return request;
+  }
+
+  async function hydrateTimelineLogo(container, timeline, universe) {
+    if (!container) return;
+    const logo = await getTimelineLogo(timeline, universe);
+    if (!logo || !container.isConnected) return;
+    const image = container.querySelector("[data-timeline-logo-image]");
+    const fallback = container.querySelector("[data-timeline-logo-fallback]");
+    if (!image) return;
+    image.addEventListener("error", () => {
+      image.hidden = true;
+      if (fallback) fallback.hidden = false;
+    }, { once: true });
+    image.src = timelineLogoSrc(logo);
+    image.hidden = false;
+    if (fallback) fallback.hidden = true;
+  }
+
+  function timelineLogoMarkup(timeline, universe, className = "timeline-brand-logo") {
+    const fallback = universe?.shortLogo || timeline.universe || timeline.name;
+    const directLogo = timeline.logo_url || timeline.logo_path || universe?.logoUrl;
+    return `<span class="${className}" data-timeline-logo data-timeline-slug="${esc(timeline.slug)}" aria-label="${esc(timeline.universe || timeline.name)} logo">
+      <span data-timeline-logo-fallback>${esc(fallback)}</span>
+      ${directLogo ? `<img data-timeline-logo-image src="${esc(timelineLogoSrc(directLogo))}" alt="${esc(timeline.universe || timeline.name)} logo">` : `<img data-timeline-logo-image alt="${esc(timeline.universe || timeline.name)} logo" hidden>`}
+    </span>`;
+  }
+
   async function viewTimelines(slug) {
     const timelines = await sbSelect("ap_timelines", "order=sort_order.asc");
     if (!slug) {
@@ -1279,27 +1340,65 @@
         })}
         <div class="disc-container">
           <div class="disc-hub-grid">
-            ${timelines.map((t) => `
-              <a class="disc-hub-card" href="${esc(routeHref(`/timelines/${t.slug}`))}" data-discover-link="/timelines/${esc(t.slug)}" style="--card-accent:${esc(t.accent_color)}">
-                <span class="disc-hub-kicker">${esc(t.universe)}</span>
+            ${timelines.map((t) => {
+              const universe = timelineUniverse(t.slug);
+              return `
+              <a class="disc-hub-card timeline-hub-card" href="${esc(routeHref(`/timelines/${t.slug}`))}" data-discover-link="/timelines/${esc(t.slug)}" style="--timeline-accent:${esc(universe?.accent || t.accent_color || "#e50914")}">
+                ${timelineLogoMarkup(t, universe, "timeline-hub-logo")}
                 <h3>${esc(t.name)}</h3>
                 <p>${esc(t.description)}</p>
-              </a>`).join("")}
+              </a>`;
+            }).join("")}
+            </div>
           </div>
         </div>`;
+      root.querySelectorAll(".timeline-hub-card").forEach((card) => {
+        const logo = card.querySelector("[data-timeline-logo]");
+        const timeline = timelines.find((item) => item.slug === logo?.dataset.timelineSlug);
+        hydrateTimelineLogo(logo, timeline, timelineUniverse(timeline?.slug));
+      });
       return;
     }
 
-    const tl = timelines.find((t) => t.slug === slug);
+    const tl = timelines.find((t) => t.slug === slug) || (slug === "marvel" ? {
+      slug: "marvel",
+      name: "Marvel Cinematic Timeline",
+      universe: "Marvel",
+      description: "Chronological story order across the Marvel cinematic multiverse.",
+      accent_color: "#e50914",
+      timelineEntries: DATA.MARVEL_TIMELINE || []
+    } : null);
     if (!tl) return viewNotFound();
+    const universe = timelineUniverse(slug);
+    const timelineAccent = universe?.accent || tl.accent_color || "#e50914";
 
     document.title = `${tl.name} Timeline — Absolute Padam`;
     renderSkeletonView(`Loading ${tl.name} Timeline...`);
     const seq = ++routeSeq;
 
-    const entries = await sbSelect("ap_timeline_entries", `timeline_slug=eq.${encodeURIComponent(tl.slug)}&order=chrono_order.asc`);
-    const hydrated = await hydrateMediaList(entries);
-    if (seq !== routeSeq) return;
+    const isLocalMarvelTimeline = slug === "marvel" && Array.isArray(DATA.MARVEL_TIMELINE);
+    let hydrated;
+    if (isLocalMarvelTimeline) {
+      hydrated = DATA.MARVEL_TIMELINE.map((entry) => ({
+        id: "",
+        poster_path: "",
+        _type: entry.type,
+        _title: entry.title,
+        _year: entry.storyYear,
+        _meta: {
+          story_year: entry.storyYear,
+          release_year: entry.storyYear,
+          earth: entry.earth,
+          placement_status: /TVA|Multiverse|Battleworld/.test(entry.earth) ? "multiverse" : "",
+          chrono_order: entry.chrono_order,
+          release_order: entry.chrono_order
+        }
+      }));
+    } else {
+      const entries = await sbSelect("ap_timeline_entries", `timeline_slug=eq.${encodeURIComponent(tl.slug)}&order=chrono_order.asc`);
+      hydrated = await hydrateMediaList(entries);
+      if (seq !== routeSeq) return;
+    }
 
     const phases = Array.from(new Set(hydrated.map((x) => x._meta.phase).filter(Boolean)));
     let orderMode = "chrono";
@@ -1309,6 +1408,7 @@
     const renderTimelineList = () => {
       const host = $("#timelineHost");
       if (!host) return;
+      const previousScrollLeft = host.querySelector(".timeline-scroll")?.scrollLeft || 0;
       let list = hydrated.filter((item) => {
         if (phaseFilter !== "all" && item._meta.phase !== phaseFilter) return false;
         if (typeFilter !== "all" && item._type !== typeFilter) return false;
@@ -1321,71 +1421,203 @@
       );
 
       host.innerHTML = `
-        <div class="timeline-track">
-          ${list
-            .map((item, idx) => {
+        <div class="timeline-cylinder-stage">
+          <svg class="timeline-rail-arc" viewBox="0 0 1000 90" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="tlRailGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="rgba(0,0,0,0)"/>
+                <stop offset="18%" stop-color="var(--timeline-accent)" stop-opacity="0.55"/>
+                <stop offset="50%" stop-color="#ffffff" stop-opacity="0.95"/>
+                <stop offset="82%" stop-color="var(--timeline-accent)" stop-opacity="0.55"/>
+                <stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+              </linearGradient>
+            </defs>
+            <path class="timeline-rail-glow" d="M 0,68 Q 500,42 1000,68" fill="none" stroke="var(--timeline-accent)" stroke-width="5" stroke-opacity="0.35"/>
+            <path d="M 0,68 Q 500,42 1000,68" fill="none" stroke="url(#tlRailGrad)" stroke-width="2"/>
+          </svg>
+          <div class="timeline-scroll" tabindex="0" role="region" aria-label="${esc(tl.universe)} timeline">
+            <div class="timeline-track">
+            ${list.map((item) => {
               const m = item._meta;
-              const statusLabel =
-                m.placement_status === "multiverse"
-                  ? "Multiverse / Branch"
-                  : m.placement_status === "approximate"
-                  ? "Approximate Placement"
-                  : "Confirmed";
+              const watchHref = item.id
+                ? getWatchUrl(item.id, item._type)
+                : `/?q=${encodeURIComponent(item._title)}`;
+              const posterMarkup = item.poster_path
+                ? `<img class="timeline-poster" loading="lazy" src="${esc(getImgSrc(item.poster_path, "w342"))}" alt="${esc(item._title)}">`
+                : `<div class="timeline-poster timeline-poster-fallback" aria-label="Poster unavailable for ${esc(item._title)}"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="6" width="24" height="20" rx="3"/><path d="M11 6v20M21 6v20M4 12h7M21 12h7M4 20h7M21 20h7"/></svg><span>Poster unavailable</span></div>`;
               return `
-                <article class="timeline-node" data-id="${esc(item.id)}" data-type="${esc(item._type)}">
+                <article class="timeline-node"${item.id ? ` data-id="${esc(item.id)}"` : ""} data-type="${esc(item._type)}">
                   <div class="timeline-marker">
-                    <span class="timeline-num">#${idx + 1}</span>
-                    <span class="timeline-year">${esc(String(m.release_year))}</span>
+                    <span class="timeline-year">${esc(String(m.story_year || m.release_year))}</span>
+                    <span class="timeline-dot" aria-hidden="true"></span>
+                    <span class="timeline-earth">${esc(m.earth || m.era_label || "")}</span>
                   </div>
-                  <a class="timeline-card" href="watch.html?id=${esc(item.id)}&type=${esc(item._type)}" data-open-modal-id="${esc(item.id)}" data-open-modal-type="${esc(item._type)}">
-                    <img class="timeline-poster" loading="lazy" src="${esc(getImgSrc(item.poster_path, "w342"))}" alt="${esc(item._title)}">
-                    <div class="timeline-card-body">
-                      <div class="timeline-badges">
-                        ${m.phase ? `<span class="meta-pill">${esc(m.phase)}</span>` : ""}
-                        ${m.era_label ? `<span class="meta-pill">${esc(m.era_label)}</span>` : ""}
-                        <span class="meta-pill">${esc(statusLabel)}</span>
-                      </div>
-                      <h3>${esc(item._title)}</h3>
-                      <p class="note">${esc(m.timeline_note || item.overview || "")}</p>
-                    </div>
+                  <a class="timeline-card" href="${esc(watchHref)}"${item.id ? ` data-open-modal-id="${esc(item.id)}" data-open-modal-type="${esc(item._type)}"` : ""}>
+                    ${posterMarkup}
                   </a>
+                  <span class="timeline-hover-title">${esc(item._title)}</span>
                 </article>`;
-            })
-            .join("")}
+            }).join("")}
+            </div>
+          </div>
         </div>`;
+
+      const timelineScroller = host.querySelector(".timeline-scroll");
+      const nodes = Array.from(host.querySelectorAll(".timeline-node"));
+      const updateFocusedNodes = () => {
+        if (!nodes.length) return;
+        const centerX = timelineScroller.scrollLeft + timelineScroller.clientWidth / 2;
+        let closestIdx = 0;
+        let minDist = Infinity;
+        nodes.forEach((node, idx) => {
+          const nodeCenter = node.offsetLeft + node.offsetWidth / 2;
+          const dist = Math.abs(nodeCenter - centerX);
+          if (dist < minDist) {
+            minDist = dist;
+            closestIdx = idx;
+          }
+        });
+        const isMobile = window.matchMedia && window.matchMedia("(max-width: 720px)").matches;
+        const halfSpan = Math.max(300, timelineScroller.clientWidth * 0.62);
+        const slotWidth = nodes[0]?.offsetWidth || (isMobile ? 148 : 156);
+        const plateau = isMobile ? 0 : slotWidth * 0.95;
+        const falloff = isMobile ? slotWidth * 1.95 : slotWidth * 2.6;
+        const maxAngleDeg = isMobile ? 28 : 34;
+        const radiusPx = isMobile ? 480 : 720;
+        const count = isMobile ? 1 : Math.min(3, nodes.length);
+        let start = isMobile ? closestIdx : Math.max(0, closestIdx - 1);
+        if (start + count > nodes.length) start = Math.max(0, nodes.length - count);
+        const end = start + count - 1;
+        nodes.forEach((node, idx) => {
+          const isFocused = idx >= start && idx <= end;
+          node.classList.toggle("is-focused", isFocused);
+          const nodeCenter = node.offsetLeft + node.offsetWidth / 2;
+          const dist = nodeCenter - centerX;
+          const absDist = Math.abs(dist);
+          const linear = Math.max(0, Math.min(1, 1 - Math.max(0, absDist - plateau) / falloff));
+          const norm = Math.max(-1.2, Math.min(1.2, dist / halfSpan));
+          const absNorm = Math.abs(norm);
+          const angleDeg = norm * maxAngleDeg;
+          const angleRad = (angleDeg * Math.PI) / 180;
+          const tz = (Math.cos(angleRad) - 1) * radiusPx + (isFocused ? 46 : 24 * linear);
+          const ty = (1 - Math.cos(angleRad)) * (isMobile ? 38 : 52);
+          const scale = 0.56 + linear * 0.48;
+          const bright = 0.36 + linear * 0.64;
+          const alpha = 0.38 + linear * 0.62;
+          const blur = absNorm > 0.78 ? Math.min(1.1, (absNorm - 0.78) * 1.8) : 0;
+          node.style.setProperty("--tl-scale", scale.toFixed(3));
+          node.style.setProperty("--tl-bright", bright.toFixed(3));
+          node.style.setProperty("--tl-alpha", alpha.toFixed(3));
+          node.style.setProperty("--tl-blur", `${blur.toFixed(2)}px`);
+          node.style.setProperty("--tl-ry", `${angleDeg.toFixed(2)}deg`);
+          node.style.setProperty("--tl-tz", `${tz.toFixed(1)}px`);
+          node.style.setProperty("--tl-ty", `${ty.toFixed(1)}px`);
+          node.style.setProperty("--tl-z", String(Math.round(120 - absNorm * 60)));
+        });
+      };
+
+      timelineScroller.scrollLeft = previousScrollLeft;
+      let focusRaf = 0;
+      const scheduleFocusUpdate = () => {
+        if (focusRaf) return;
+        focusRaf = requestAnimationFrame(() => {
+          focusRaf = 0;
+          updateFocusedNodes();
+        });
+      };
+      timelineScroller.addEventListener("scroll", scheduleFocusUpdate, { passive: true });
+      window.addEventListener("resize", scheduleFocusUpdate, { passive: true });
+      timelineScroller.addEventListener("wheel", (event) => {
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+          timelineScroller.scrollLeft += event.deltaY;
+          event.preventDefault();
+        }
+      }, { passive: false });
+      timelineScroller.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowRight") {
+          event.preventDefault();
+          timelineScroller.scrollBy({ left: 240, behavior: "smooth" });
+        } else if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          timelineScroller.scrollBy({ left: -240, behavior: "smooth" });
+        }
+      });
+      requestAnimationFrame(updateFocusedNodes);
     };
 
+    document.documentElement.classList.add("is-timeline-amoled");
+    document.body.classList.add("is-timeline-amoled");
     root.innerHTML = `
-      ${renderHero({
-        crumbs: [{ label: "Cinematic Timelines", href: "/timelines" }, { label: tl.name }],
-        badge: `${tl.universe} Timeline`,
-        title: tl.name,
-        subtitle: tl.description,
-        accent: tl.accent_color,
-        backdrop: hydrated[0]?.backdrop_path || ""
-      })}
-      <div class="disc-container">
-        <div class="disc-subbar" id="timelineControls">
-          <div class="disc-pills">
-            <button type="button" class="disc-pill is-active" data-tl-order="chrono">Chronological Story Order</button>
-            <button type="button" class="disc-pill" data-tl-order="release">Release Order</button>
+      <section class="timeline-page" style="--timeline-accent:${esc(timelineAccent)}">
+        <div class="disc-container timeline-page-container">
+          ${breadcrumbs([{ label: "Cinematic Timelines", href: "/timelines" }, { label: tl.name }])}
+          <div class="timeline-brand-row">
+            <span class="timeline-brand-rule" aria-hidden="true"></span>
+            ${timelineLogoMarkup(tl, universe)}
+            <span class="timeline-brand-rule" aria-hidden="true"></span>
           </div>
-          <div class="disc-pills">
-            <button type="button" class="disc-pill is-active" data-tl-type="all">All</button>
-            <button type="button" class="disc-pill" data-tl-type="movie">Movies</button>
-            <button type="button" class="disc-pill" data-tl-type="tv">TV Series</button>
+          <h1 class="timeline-page-title">${esc(tl.name)}</h1>
+          <p class="timeline-page-description sr-only">${esc(tl.description)}</p>
+          <div class="disc-subbar" id="timelineControls">
+            <div class="disc-pills">
+              <button type="button" class="disc-pill is-active" data-tl-order="chrono">Chronological Story Order</button>
+              <button type="button" class="disc-pill" data-tl-order="release">Release Order</button>
+            </div>
+            <div class="disc-pills">
+              <button type="button" class="disc-pill is-active" data-tl-type="all">All</button>
+              <button type="button" class="disc-pill" data-tl-type="movie">Movies</button>
+              <button type="button" class="disc-pill" data-tl-type="tv">TV Series</button>
+            </div>
           </div>
-          ${phases.length > 1
-            ? `<div class="disc-pills">
-                <button type="button" class="disc-pill is-active" data-tl-phase="all">All Phases</button>
-                ${phases.map((p) => `<button type="button" class="disc-pill" data-tl-phase="${esc(p)}">${esc(p)}</button>`).join("")}
-              </div>`
-            : ""}
+          <div id="timelineHost"></div>
         </div>
-        <div id="timelineHost"></div>
-      </div>`;
+      </section>`;
 
+    hydrateTimelineLogo(root.querySelector(".timeline-brand-logo"), tl, universe);
     renderTimelineList();
+    if (isLocalMarvelTimeline) {
+      const titleKey = (value) => String(value || "").toLocaleLowerCase().replace(/\s*\(season\s+\d+\)$/i, "").replace(/[^\p{L}\p{N}]+/gu, "");
+      const lookupTitle = (entry) => entry.title.replace(/\s*\(season\s+\d+\)$/i, "");
+      const refreshMarvelTimeline = async () => {
+        const rows = await sbSelect("ap_timeline_entries", "timeline_slug=eq.marvel&order=chrono_order.asc");
+        let existing = [];
+        if (rows.length) existing = await hydrateMediaList(rows);
+        const resolved = [];
+        for (let offset = 0; offset < DATA.MARVEL_TIMELINE.length; offset += 8) {
+          const batch = await Promise.all(DATA.MARVEL_TIMELINE.slice(offset, offset + 8).map(async (entry) => {
+            const key = titleKey(lookupTitle(entry));
+            let match = existing.find((item) => item._type === entry.type && titleKey(item._title) === key);
+            if (!match) match = await findDcTitle({ title: lookupTitle(entry), type: entry.type, year: 0 });
+            if (!match) match = await findDcTitle({ title: lookupTitle(entry), type: entry.type === "tv" ? "movie" : "tv", year: 0 });
+            return { entry, match };
+          }));
+          for (const { entry, match } of batch) {
+            resolved.push({
+              ...(match || {}),
+              id: match?.id ? String(match.id) : "",
+              poster_path: match?.poster_path || "",
+              _type: entry.type,
+              _title: entry.title,
+              _year: entry.storyYear,
+              _meta: {
+                ...(match?._meta || {}),
+                story_year: entry.storyYear,
+                release_year: entry.storyYear,
+                earth: entry.earth,
+                placement_status: /TVA|Multiverse|Battleworld/.test(entry.earth) ? "multiverse" : "",
+                chrono_order: entry.chrono_order,
+                release_order: match?._meta?.release_order || entry.chrono_order
+              }
+            });
+          }
+        }
+        if (seq === routeSeq) {
+          hydrated = resolved;
+          renderTimelineList();
+        }
+      };
+      refreshMarvelTimeline().catch(() => {});
+    }
     $("#timelineControls")?.addEventListener("click", (e) => {
       const o = e.target.closest("[data-tl-order]");
       if (o) {
@@ -1423,9 +1655,14 @@
   }
 
   async function renderRoute() {
+    document.documentElement.classList.remove("is-timeline-amoled");
+    document.body.classList.remove("is-timeline-amoled");
+    $("#browseView").hidden = true;
+    root.hidden = false;
     const path = getRoutePath();
     const parts = path.split("/").filter(Boolean);
     const [section, slug] = parts;
+    root.classList.remove("is-category-hub");
 
     $$("#navTabs [data-discover-link]").forEach((a) => {
       a.classList.toggle("is-active", path.startsWith(a.dataset.discoverLink));
@@ -1436,6 +1673,7 @@
     if (section === "universes") return viewUniverses(slug);
     if (section === "studios") return viewStudios(slug);
     if (section === "animation") return viewAnimation();
+    if (section === "sports-streams") return viewSportsStreams();
     if (section === "documentaries") return viewDocumentaries();
     if (section === "genres") return viewGenres(slug);
     if (section === "international") return viewInternational(slug);
@@ -1464,6 +1702,21 @@
     }
   });
 
-  window.addEventListener("popstate", renderRoute);
-  renderRoute();
+  window.addEventListener("popstate", () => {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("route") && params.get("tab") !== "categories") {
+      window.location.reload();
+      return;
+    }
+    renderRoute();
+  });
+  window.APDiscover = { navigate, renderRoute };
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialPath = window.location.pathname.replace(/\/+$/, "") || "/";
+  const isDirectCategoryPath = initialPath !== "/" && !initialPath.endsWith("index.html");
+  if (isDirectCategoryPath && !initialParams.has("route")) {
+    initialParams.set("tab", "categories");
+    initialParams.set("route", initialPath);
+    history.replaceState({ path: initialPath }, "", `${window.location.pathname}?${initialParams.toString()}`);
+  }
 })();

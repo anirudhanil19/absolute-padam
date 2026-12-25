@@ -1,4 +1,4 @@
-﻿function renderSecretWarsDoomsdayTimer() {
+function renderSecretWarsDoomsdayTimer() {
   const host = $("#watchPlayerArea");
   if (!host) return;
   const targetMs = new Date(2027, 11, 17, 0, 0, 0).getTime();
@@ -108,6 +108,13 @@ const watchState = {
   openSubLoading: false,
   openSubError: "",
   localTranscoded: false,
+  localQueue: [],
+  localQueueIndex: 0,
+  localBrightness: 1,
+  localChapters: [],
+  localSprites: [],
+  localSkipIntroDismissed: false,
+  localUpNextDismissed: false,
   hlsInstance: null,
   blobUrls: [],
   directAbort: null,
@@ -820,7 +827,8 @@ function hydrateHlsPlayer(video, stream) {
         .map((lvl, idx) => ({
           key: String(idx),
           label: lvl.height ? `${lvl.height}p` : `Track ${idx + 1}`,
-          height: lvl.height || 0
+          height: lvl.height || 0,
+          bitrate: lvl.bitrate || 0
         }))
         .sort((a, b) => b.height - a.height);
       watchState.qualities = [{ key: "auto", label: "Auto" }, ...levels];
@@ -830,6 +838,7 @@ function hydrateHlsPlayer(video, stream) {
         qBtn.hidden = watchState.qualities.length <= 1;
         qBtn.textContent = getActiveHlsQualityLabel();
       }
+      renderLocalQualityMenu();
       video.play().catch(() => {});
     });
 
@@ -847,6 +856,390 @@ function hydrateHlsPlayer(video, stream) {
     video.src = stream.url;
     video.play().catch(() => {});
   }
+}
+
+const LOCAL_SUB_STYLE_KEY = "ap_local_sub_style_v1";
+const DEFAULT_LOCAL_SUB_STYLE = {
+  size: "1.08rem",
+  color: "#ffffff",
+  bg: "rgba(0, 0, 0, 0.72)",
+  shadow: "0 2px 8px rgba(0, 0, 0, 0.92)"
+};
+
+function loadLocalSubStyle() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LOCAL_SUB_STYLE_KEY) || "{}");
+    return { ...DEFAULT_LOCAL_SUB_STYLE, ...(raw && typeof raw === "object" ? raw : {}) };
+  } catch {
+    return { ...DEFAULT_LOCAL_SUB_STYLE };
+  }
+}
+
+function applyLocalSubStyle(style = loadLocalSubStyle()) {
+  const box = $("#playerSubtitles");
+  if (!box) return;
+  box.style.setProperty("--sub-size", style.size);
+  box.style.setProperty("--sub-color", style.color);
+  box.style.setProperty("--sub-bg", style.bg);
+  box.style.setProperty("--sub-shadow", style.shadow);
+}
+
+function parseVttTimeSec(str) {
+  const m = /(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})/.exec(String(str || "").trim());
+  if (!m) return 0;
+  return (Number(m[1] || 0) * 3600) + (Number(m[2]) * 60) + Number(m[3]) + (Number(m[4]) / 1000);
+}
+
+function parseSpriteVtt(text) {
+  const blocks = String(text || "").replace(/\r\n/g, "\n").split(/\n{2,}/);
+  const sprites = [];
+  for (const b of blocks) {
+    const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
+    const timeLine = lines.find((l) => l.includes("-->"));
+    if (!timeLine) continue;
+    const [sRaw, eRaw] = timeLine.split("-->");
+    const urlLine = lines[lines.indexOf(timeLine) + 1] || "";
+    const xywhMatch = /#xywh=(\d+),(\d+),(\d+),(\d+)/i.exec(urlLine);
+    if (!xywhMatch) continue;
+    sprites.push({
+      start: parseVttTimeSec(sRaw),
+      end: parseVttTimeSec(eRaw),
+      url: urlLine.split("#")[0],
+      x: Number(xywhMatch[1]),
+      y: Number(xywhMatch[2]),
+      w: Number(xywhMatch[3]),
+      h: Number(xywhMatch[4])
+    });
+  }
+  return sprites;
+}
+
+function parseChaptersVtt(text) {
+  const blocks = String(text || "").replace(/\r\n/g, "\n").split(/\n{2,}/);
+  const chapters = [];
+  for (const b of blocks) {
+    const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
+    const timeLine = lines.find((l) => l.includes("-->"));
+    if (!timeLine) continue;
+    const [sRaw, eRaw] = timeLine.split("-->");
+    const title = lines.slice(lines.indexOf(timeLine) + 1).join(" ") || `Chapter ${chapters.length + 1}`;
+    chapters.push({ start: parseVttTimeSec(sRaw), end: parseVttTimeSec(eRaw), title });
+  }
+  return chapters;
+}
+
+function buildAutoChapters(duration) {
+  if (!Number.isFinite(duration) || duration < 120) return [];
+  const introEnd = Math.min(90, Math.round(duration * 0.08));
+  const creditsStart = Math.max(introEnd + 30, Math.round(duration * 0.92));
+  const mid1 = Math.round(introEnd + (creditsStart - introEnd) * 0.33);
+  const mid2 = Math.round(introEnd + (creditsStart - introEnd) * 0.66);
+  return [
+    { start: 0, end: 15, title: "Cold Open" },
+    { start: 15, end: introEnd, title: "Intro" },
+    { start: introEnd, end: mid1, title: "Act I" },
+    { start: mid1, end: mid2, title: "Act II" },
+    { start: mid2, end: creditsStart, title: "Act III" },
+    { start: creditsStart, end: duration, title: "Credits" }
+  ];
+}
+
+function renderLocalQualityMenu() {
+  const menu = $("#localQualityMenu");
+  if (!menu) return;
+  const activeKey = watchState.hlsInstance
+    ? (watchState.hlsInstance.currentLevel < 0 ? "auto" : String(watchState.hlsInstance.currentLevel))
+    : "auto";
+  menu.innerHTML = (watchState.qualities || []).map((q) => `
+    <button type="button" class="local-quality-opt${q.key === activeKey ? " is-active" : ""}" data-local-quality="${esc(q.key)}">
+      <span>${esc(q.label)}</span>
+      ${q.bitrate ? `<small>${(q.bitrate / 1000000).toFixed(1)} Mbps</small>` : ""}
+    </button>
+  `).join("");
+}
+
+function wireLocalProPlayer(video, stream) {
+  const stage = $("#playerStage");
+  if (!stage || !video) return;
+
+  video.style.filter = `brightness(${watchState.localBrightness || 1})`;
+  const subStyle = loadLocalSubStyle();
+  applyLocalSubStyle(subStyle);
+
+  const sizeSel = $("#localSubSize");
+  const colorSel = $("#localSubColor");
+  const bgSel = $("#localSubBg");
+  if (sizeSel) sizeSel.value = subStyle.size;
+  if (colorSel) colorSel.value = subStyle.color;
+  if (bgSel) bgSel.value = subStyle.bg;
+
+  const updateSubStyle = () => {
+    const next = {
+      ...loadLocalSubStyle(),
+      size: sizeSel?.value || DEFAULT_LOCAL_SUB_STYLE.size,
+      color: colorSel?.value || DEFAULT_LOCAL_SUB_STYLE.color,
+      bg: bgSel?.value || DEFAULT_LOCAL_SUB_STYLE.bg
+    };
+    try { localStorage.setItem(LOCAL_SUB_STYLE_KEY, JSON.stringify(next)); } catch {}
+    applyLocalSubStyle(next);
+  };
+  sizeSel?.addEventListener("change", updateSubStyle);
+  colorSel?.addEventListener("change", updateSubStyle);
+  bgSel?.addEventListener("change", updateSubStyle);
+
+  const qBtn = $("#ctrlQuality");
+  const qMenu = $("#localQualityMenu");
+  qBtn?.addEventListener("click", (ev) => {
+    if (!watchState.hlsInstance || !qMenu) return;
+    ev.stopImmediatePropagation();
+    qMenu.hidden = !qMenu.hidden;
+    renderLocalQualityMenu();
+  });
+  qMenu?.addEventListener("click", (ev) => {
+    const opt = ev.target.closest("[data-local-quality]");
+    if (!opt || !watchState.hlsInstance) return;
+    const key = opt.dataset.localQuality;
+    watchState.hlsInstance.currentLevel = key === "auto" ? -1 : Number(key);
+    if (qBtn) qBtn.textContent = getActiveHlsQualityLabel();
+    qMenu.hidden = true;
+    renderLocalQualityMenu();
+    showPlayerHud(`Quality: ${getActiveHlsQualityLabel()}`);
+  });
+
+  const updateBufferedBar = () => {
+    const layer = $("#localBufferLayer");
+    const dur = Number(video.duration);
+    if (!layer || !Number.isFinite(dur) || dur <= 0) return;
+    const ranges = [];
+    for (let i = 0; i < video.buffered.length; i += 1) {
+      const startPct = (video.buffered.start(i) / dur) * 100;
+      const widthPct = ((video.buffered.end(i) - video.buffered.start(i)) / dur) * 100;
+      ranges.push(`<span class="local-buffer-seg" style="left:${startPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%"></span>`);
+    }
+    layer.innerHTML = ranges.join("");
+  };
+  video.addEventListener("progress", updateBufferedBar);
+  video.addEventListener("timeupdate", updateBufferedBar);
+
+  const renderChapterMarkers = () => {
+    const host = $("#localChapterMarkers");
+    const dur = Number(video.duration);
+    if (!host || !Number.isFinite(dur) || dur <= 0) return;
+    if (!watchState.localChapters.length) {
+      watchState.localChapters = buildAutoChapters(dur);
+    }
+    host.innerHTML = watchState.localChapters.map((ch) => {
+      const leftPct = (ch.start / dur) * 100;
+      return leftPct > 0.5 ? `<span class="local-chapter-tick" style="left:${leftPct.toFixed(2)}%" title="${esc(ch.title)}"></span>` : "";
+    }).join("");
+  };
+  video.addEventListener("loadedmetadata", renderChapterMarkers);
+  if (video.readyState >= 1) renderChapterMarkers();
+
+  const skipBtn = $("#localSkipIntroBtn");
+  const upNextBox = $("#localUpNextOverlay");
+  let upNextTimer = 0;
+
+  const playNextLocalFile = () => {
+    if (watchState.localQueueIndex + 1 >= watchState.localQueue.length) return;
+    window.clearInterval(upNextTimer);
+    watchState.localQueueIndex += 1;
+    watchState.localFile = watchState.localQueue[watchState.localQueueIndex];
+    watchState.localChapters = [];
+    watchState.localSkipIntroDismissed = false;
+    watchState.localUpNextDismissed = false;
+    watchState.localTranscoded = false;
+    renderWatchPlayer();
+  };
+
+  skipBtn?.addEventListener("click", () => {
+    const introCh = watchState.localChapters.find((c) => /intro|opening/i.test(c.title));
+    const targetEnd = introCh ? introCh.end : Math.min(90, Math.round((video.duration || 0) * 0.08));
+    if (targetEnd > video.currentTime) video.currentTime = targetEnd;
+    watchState.localSkipIntroDismissed = true;
+    skipBtn.hidden = true;
+    showPlayerHud("Skipped Intro");
+  });
+
+  video.addEventListener("timeupdate", () => {
+    const t = Number(video.currentTime) || 0;
+    const dur = Number(video.duration) || 0;
+    if (skipBtn && dur > 120) {
+      const introCh = watchState.localChapters.find((c) => /intro|opening/i.test(c.title));
+      const inIntro = introCh ? (t >= introCh.start && t < introCh.end - 1) : (t >= 15 && t < 90);
+      skipBtn.hidden = watchState.localSkipIntroDismissed || !inIntro;
+    }
+    const hasNext = watchState.localQueueIndex + 1 < watchState.localQueue.length;
+    if (upNextBox && hasNext && dur > 30 && dur - t <= 15 && !watchState.localUpNextDismissed && upNextBox.hidden) {
+      const nextFile = watchState.localQueue[watchState.localQueueIndex + 1];
+      let rem = Math.max(1, Math.ceil(dur - t));
+      upNextBox.hidden = false;
+      upNextBox.innerHTML = `
+        <span class="local-upnext-kicker">Up Next in <b data-un-cd>${rem}</b>s</span>
+        <strong>${esc(nextFile.name)}</strong>
+        <div class="player-next-actions">
+          <button type="button" class="btn-ghost" data-un-cancel>Cancel</button>
+          <button type="button" class="btn" data-un-now>Play Next</button>
+        </div>`;
+      upNextBox.querySelector("[data-un-cancel]")?.addEventListener("click", () => {
+        watchState.localUpNextDismissed = true;
+        window.clearInterval(upNextTimer);
+        upNextBox.hidden = true;
+      });
+      upNextBox.querySelector("[data-un-now]")?.addEventListener("click", playNextLocalFile);
+      upNextTimer = window.setInterval(() => {
+        if (!document.body.contains(upNextBox)) return window.clearInterval(upNextTimer);
+        rem = Math.max(0, Math.ceil((video.duration || 0) - (video.currentTime || 0)));
+        const cdEl = upNextBox.querySelector("[data-un-cd]");
+        if (cdEl) cdEl.textContent = String(rem);
+        if (rem <= 0) playNextLocalFile();
+      }, 500);
+    }
+  });
+  video.addEventListener("ended", () => {
+    if (watchState.localQueueIndex + 1 < watchState.localQueue.length && !watchState.localUpNextDismissed) {
+      playNextLocalFile();
+    }
+  });
+
+  const timelineWrap = $("#localTimelineWrap");
+  const previewEl = $("#localThumbPreview");
+  const thumbImg = $("#localThumbImg");
+  const thumbTime = $("#localThumbTime");
+  const thumbCh = $("#localThumbChapter");
+  let scrubVideo = null;
+  let scrubCanvas = null;
+  let lastScrubSec = -1;
+
+  if (stream.mode === "video" && stream.url) {
+    scrubVideo = document.createElement("video");
+    scrubVideo.src = stream.url;
+    scrubVideo.muted = true;
+    scrubVideo.preload = "metadata";
+    scrubCanvas = document.createElement("canvas");
+    scrubCanvas.width = 160;
+    scrubCanvas.height = 90;
+    scrubVideo.addEventListener("seeked", () => {
+      if (!thumbImg || watchState.localSprites.length) return;
+      try {
+        const ctx = scrubCanvas.getContext("2d");
+        ctx.drawImage(scrubVideo, 0, 0, 160, 90);
+        thumbImg.style.backgroundImage = `url(${scrubCanvas.toDataURL("image/jpeg", 0.65)})`;
+        thumbImg.style.backgroundSize = "cover";
+        thumbImg.style.backgroundPosition = "center";
+        thumbImg.style.width = "160px";
+        thumbImg.style.height = "90px";
+      } catch {}
+    });
+  }
+
+  timelineWrap?.addEventListener("pointermove", (ev) => {
+    const dur = Number(video.duration);
+    if (!previewEl || !Number.isFinite(dur) || dur <= 0) return;
+    const rect = timelineWrap.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+    const targetSec = ratio * dur;
+    previewEl.hidden = false;
+    previewEl.style.left = `${Math.max(84, Math.min(rect.width - 84, ratio * rect.width))}px`;
+    if (thumbTime) thumbTime.textContent = formatTime(targetSec);
+    if (thumbCh) {
+      const ch = watchState.localChapters.find((c) => targetSec >= c.start && targetSec < c.end);
+      thumbCh.textContent = ch ? ch.title : "";
+    }
+    const sprite = watchState.localSprites.find((s) => targetSec >= s.start && targetSec <= s.end);
+    if (sprite && thumbImg) {
+      thumbImg.style.width = `${sprite.w}px`;
+      thumbImg.style.height = `${sprite.h}px`;
+      thumbImg.style.backgroundImage = `url(${sprite.url})`;
+      thumbImg.style.backgroundSize = "auto";
+      thumbImg.style.backgroundPosition = `-${sprite.x}px -${sprite.y}px`;
+    } else if (scrubVideo && Math.abs(targetSec - lastScrubSec) >= 1) {
+      lastScrubSec = targetSec;
+      scrubVideo.currentTime = targetSec;
+    }
+  });
+  timelineWrap?.addEventListener("pointerleave", () => {
+    if (previewEl) previewEl.hidden = true;
+  });
+
+  const triggerRipple = (side) => {
+    const el = $(side === "left" ? "#localRippleLeft" : "#localRippleRight");
+    if (!el) return;
+    el.classList.remove("is-active");
+    void el.offsetWidth;
+    el.classList.add("is-active");
+  };
+
+  let lastTapTime = 0;
+  let lastTapSide = "";
+  let gestureStart = null;
+  const gestureHud = $("#localGestureHud");
+  let gestureHudTimer = 0;
+  const showGestureHud = (label) => {
+    if (!gestureHud) return;
+    gestureHud.textContent = label;
+    gestureHud.hidden = false;
+    window.clearTimeout(gestureHudTimer);
+    gestureHudTimer = window.setTimeout(() => { gestureHud.hidden = true; }, 900);
+  };
+
+  stage.addEventListener("pointerdown", (ev) => {
+    if (ev.target.closest("#playerControls, #localSkipIntroBtn, #localUpNextOverlay, #openSubPanel, #localQualityMenu")) return;
+    const rect = stage.getBoundingClientRect();
+    const xPct = (ev.clientX - rect.left) / Math.max(1, rect.width);
+    const side = xPct < 0.38 ? "left" : xPct > 0.62 ? "right" : "center";
+    const now = Date.now();
+    if (side !== "center" && side === lastTapSide && now - lastTapTime < 320) {
+      const delta = side === "left" ? -10 : 10;
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, (video.currentTime || 0) + delta));
+      triggerRipple(side);
+      lastTapTime = 0;
+      return;
+    }
+    lastTapTime = now;
+    lastTapSide = side;
+    gestureStart = {
+      x: ev.clientX,
+      y: ev.clientY,
+      side: xPct < 0.5 ? "left" : "right",
+      brightness: watchState.localBrightness || 1,
+      volume: watchState.volume || 1,
+      active: false
+    };
+  });
+
+  stage.addEventListener("pointermove", (ev) => {
+    if (!gestureStart) return;
+    const dx = ev.clientX - gestureStart.x;
+    const dy = gestureStart.y - ev.clientY;
+    if (!gestureStart.active && Math.abs(dy) > 18 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+      gestureStart.active = true;
+    }
+    if (!gestureStart.active) return;
+    const deltaNorm = dy / 180;
+    if (gestureStart.side === "left") {
+      const nextB = Math.max(0.3, Math.min(1.5, Number((gestureStart.brightness + deltaNorm).toFixed(2))));
+      watchState.localBrightness = nextB;
+      video.style.filter = `brightness(${nextB})`;
+      showGestureHud(`Brightness ${Math.round(nextB * 100)}%`);
+    } else {
+      const nextV = Math.max(0, Math.min(1, Number((gestureStart.volume + deltaNorm).toFixed(2))));
+      watchState.volume = nextV;
+      watchState.isMuted = nextV === 0;
+      video.volume = nextV;
+      video.muted = watchState.isMuted;
+      const vol = $("#playerVol");
+      if (vol) {
+        vol.value = String(nextV);
+        vol.style.setProperty("--pct", `${nextV * 100}%`);
+      }
+      showGestureHud(`Volume ${Math.round(nextV * 100)}%`);
+    }
+  });
+
+  const endGesture = () => { gestureStart = null; };
+  stage.addEventListener("pointerup", endGesture);
+  stage.addEventListener("pointercancel", endGesture);
 }
 
 function convertSubtitleToVtt(text, ext = "srt") {
@@ -910,35 +1303,56 @@ function addSubtitleBlobTrack(label, lang, vttText) {
 async function handleLocalFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
-  let videoLoaded = false;
+  const newVideos = [];
   for (const file of files) {
     const name = file.name || "Local media";
     const ext = (name.split(".").pop() || "").toLowerCase();
     if (["srt", "vtt", "ass", "ssa"].includes(ext)) {
       const text = await file.text();
+      if (ext === "vtt" && /#xywh=/i.test(text)) {
+        watchState.localSprites = parseSpriteVtt(text);
+        showPlayerHud(`Loaded ${watchState.localSprites.length} sprite thumbs`);
+        continue;
+      }
+      if (ext === "vtt" && /chapter|intro|act\s/i.test(name + text.slice(0, 200))) {
+        const parsedCh = parseChaptersVtt(text);
+        if (parsedCh.length) {
+          watchState.localChapters = parsedCh;
+          showPlayerHud(`Loaded ${parsedCh.length} chapters`);
+          continue;
+        }
+      }
       const vtt = convertSubtitleToVtt(text, ext);
       addSubtitleBlobTrack(name.replace(/\.[^.]+$/, ""), "en", vtt);
       continue;
     }
-    if (watchState.localFile?.url) {
-      try { URL.revokeObjectURL(watchState.localFile.url); } catch {}
-    }
     const url = URL.createObjectURL(file);
     watchState.blobUrls.push(url);
-    watchState.localFile = {
+    newVideos.push({
       name,
       file,
       url,
       ext,
       mode: ext === "m3u8" ? "hls" : "video",
       size: file.size || 0
-    };
+    });
+  }
+  if (newVideos.length) {
+    if (watchState.localFile?.url) {
+      try { URL.revokeObjectURL(watchState.localFile.url); } catch {}
+    }
+    watchState.localQueue = newVideos;
+    watchState.localQueueIndex = 0;
+    watchState.localFile = newVideos[0];
+    watchState.localChapters = [];
+    watchState.localSprites = [];
+    watchState.localSkipIntroDismissed = false;
+    watchState.localUpNextDismissed = false;
     watchState.localTranscoded = false;
     watchState.sourceKind = "local";
     watchState.mode = "stream";
-    videoLoaded = true;
+    renderWatchPlayer();
   }
-  if (videoLoaded) renderWatchPlayer();
 }
 
 async function fetchToBlobUrl(url, mime) {
@@ -1538,6 +1952,9 @@ function wireWatchControls(streamSeq) {
   $("#barFsBtn")?.addEventListener("click", toggleWatchFullscreen);
 
   if (video) {
+    if (watchState.sourceKind === "local") {
+      wireLocalProPlayer(video, stream);
+    }
     video.volume = watchState.volume;
     video.muted = watchState.isMuted;
     video.playbackRate = watchState.speed;
@@ -1841,7 +2258,7 @@ function renderWatchPlayer() {
     stageClass = "has-iframe";
     stageMedia = `<iframe id="nexplayPlayerFrame" class="player-iframe" src="${esc(stream.url)}" title="${esc(watchState.title)} â€” ${esc(activeServerName)}" referrerpolicy="no-referrer" allow="autoplay; fullscreen; encrypted-media; picture-in-picture; presentation" allowfullscreen></iframe>`;
   } else if (isNativePlayer) {
-    stageClass = "has-video";
+    stageClass = isLocalMode ? "has-video is-local-pro" : "has-video";
     const settings = window.APSettings?.get?.() || {};
     const prefSub = String(settings.subtitleLanguage || "English").toLowerCase();
     if (prefSub === "off") {
@@ -1863,7 +2280,14 @@ function renderWatchPlayer() {
     const srcAttr = stream.mode === "video" ? ` src="${esc(stream.url)}"${autoPlayAttr}` : "";
     stageMedia = `
       <video id="playerVideo" class="player-video"${srcAttr}${corsAttr} playsinline>${tracks}</video>
-      <div class="player-subtitles" id="playerSubtitles" aria-live="polite" hidden></div>`;
+      <div class="player-subtitles" id="playerSubtitles" aria-live="polite" hidden></div>
+      ${isLocalMode ? `
+        <div class="local-ripple local-ripple-left" id="localRippleLeft" aria-hidden="true"><span>« 10s</span></div>
+        <div class="local-ripple local-ripple-right" id="localRippleRight" aria-hidden="true"><span>10s »</span></div>
+        <div class="local-gesture-hud" id="localGestureHud" hidden></div>
+        <button type="button" class="local-skip-intro-btn" id="localSkipIntroBtn" hidden>Skip Intro</button>
+        <div class="local-upnext-overlay" id="localUpNextOverlay" hidden></div>
+      ` : ""}`;
   } else if (stream.mode === "local-picker") {
     stageMedia = `
       ${backdropImg}
@@ -1902,8 +2326,16 @@ function renderWatchPlayer() {
   const controlsHtml = isIframeLike || !isNativePlayer
     ? ""
     : `
-      <div class="player-controls" id="playerControls">
-        <div class="player-seek-row">
+      <div class="player-controls${isLocalMode ? " local-pro-controls" : ""}" id="playerControls">
+        <div class="player-seek-row${isLocalMode ? " local-seek-row" : ""}" id="localTimelineWrap">
+          ${isLocalMode ? `
+            <div class="local-thumb-preview" id="localThumbPreview" hidden>
+              <div class="local-thumb-img" id="localThumbImg"></div>
+              <div class="local-thumb-meta"><span id="localThumbTime">00:00</span><small id="localThumbChapter"></small></div>
+            </div>
+            <div class="local-buffer-layer" id="localBufferLayer" aria-hidden="true"></div>
+            <div class="local-chapter-markers" id="localChapterMarkers" aria-hidden="true"></div>
+          ` : ""}
           <input type="range" id="playerSeek" class="player-range" min="0" max="100" value="0" aria-label="Seek timeline" style="--pct:0%">
         </div>
         <div class="player-ctrl-row">
@@ -1933,6 +2365,7 @@ function renderWatchPlayer() {
             <span class="ctrl-decode-badge" id="ctrlDecodeBadge" hidden>HW</span>
             <button type="button" class="ctrl-btn ${watchState.audioBoost > 1 ? "is-active" : ""}" id="ctrlBoost" aria-label="Studio Audio Boost" title="Audio Boost (${Math.round((watchState.audioBoost || 1) * 100)}%)">${Math.round((watchState.audioBoost || 1) * 100)}%</button>
             <button type="button" class="ctrl-btn" id="ctrlQuality" aria-label="Video quality" hidden>Auto</button>
+            ${isLocalMode ? `<div class="local-quality-wrap"><div class="local-quality-menu" id="localQualityMenu" hidden></div></div>` : ""}
             <button type="button" class="ctrl-btn player-speed-btn" id="ctrlSpeed" aria-label="Playback speed (< / >)" title="Playback speed (< / >)">${watchState.speed}x</button>
             <button type="button" class="ctrl-btn ${watchState.ccEnabled ? "is-active" : ""}" id="ctrlCC" aria-label="Subtitles (C)" title="Subtitles (C)">CC</button>
             <button type="button" class="ctrl-btn" id="ctrlCCLang" aria-label="Cycle subtitle track" hidden>SUB</button>
@@ -1971,6 +2404,28 @@ function renderWatchPlayer() {
           </form>
           <p class="opensub-status" id="openSubStatus">Search OpenSubtitles or upload a local .srt / .vtt / .ass file.</p>
           <div class="opensub-list" id="openSubList"></div>
+          ${isLocalMode ? `
+            <div class="local-sub-style-bar" id="localSubStyleBar">
+              <span>Style</span>
+              <select id="localSubSize" aria-label="Subtitle size">
+                <option value="0.9rem">Small</option>
+                <option value="1.08rem">Medium</option>
+                <option value="1.3rem">Large</option>
+                <option value="1.55rem">XL</option>
+              </select>
+              <select id="localSubColor" aria-label="Subtitle color">
+                <option value="#ffffff">White</option>
+                <option value="#fde047">Yellow</option>
+                <option value="#67e8f9">Cyan</option>
+                <option value="#86efac">Green</option>
+              </select>
+              <select id="localSubBg" aria-label="Subtitle background">
+                <option value="rgba(0, 0, 0, 0.72)">Dark Pill</option>
+                <option value="rgba(0, 0, 0, 0.94)">Opaque</option>
+                <option value="transparent">Clear</option>
+              </select>
+            </div>
+          ` : ""}
         </div>
       </div>`;
 
@@ -2913,6 +3368,18 @@ function bindWatchEvents() {
       const pct = Number(e.key) * 10;
       video.currentTime = (pct / 100) * video.duration;
       showPlayerHud(`${pct}%`);
+    } else if (k === "b" && video && watchState.sourceKind === "local") {
+      e.preventDefault();
+      const nextB = Math.max(0.3, Math.min(1.5, Number(((watchState.localBrightness || 1) + (e.shiftKey ? -0.1 : 0.1)).toFixed(2))));
+      watchState.localBrightness = nextB;
+      video.style.filter = `brightness(${nextB})`;
+      showPlayerHud(`Brightness ${Math.round(nextB * 100)}%`);
+    } else if ((k === "g" || k === "h") && video && watchState.sourceKind === "local") {
+      e.preventDefault();
+      $(k === "g" ? "#openSubSyncMinus" : "#openSubSyncPlus")?.click();
+    } else if (k === "p" && video && watchState.sourceKind === "local") {
+      e.preventDefault();
+      $("#ctrlPip")?.click();
     } else if ((e.key === ">" || e.key === "<") && video) {
       e.preventDefault();
       const speeds = [0.75, 1, 1.25, 1.5, 2];

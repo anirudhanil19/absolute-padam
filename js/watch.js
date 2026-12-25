@@ -96,6 +96,17 @@ const watchState = {
   theater: false,
   lightsOff: false,
   ccEnabled: false,
+  localFile: null,
+  localSubtitles: [],
+  subOffsetSec: 0,
+  audioBoost: 1,
+  audioCtx: null,
+  audioSource: null,
+  audioGain: null,
+  openSubOpen: false,
+  openSubResults: [],
+  openSubLoading: false,
+  openSubError: "",
   hlsInstance: null,
   blobUrls: [],
   directAbort: null,
@@ -161,6 +172,7 @@ function savePreferredSource(source) {
 }
 
 function activePlayerSourceKey() {
+  if (watchState.sourceKind === "local") return "local";
   if (watchState.sourceKind === "direct" && watchState.activeDirectIndex >= 0) {
     return `direct:${watchState.activeDirectIndex}`;
   }
@@ -445,6 +457,22 @@ function handleEmbedProgressMessage(event) {
     const prog = p.progress || p;
     currentTime = Number(prog.watched ?? prog.currentTime ?? prog.time);
     duration = Number(prog.duration);
+  } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
   } else {
     const p = data.payload || data.data || data;
     currentTime = Number(p.currentTime ?? p.watched ?? p.position ?? p.time);
@@ -595,6 +623,9 @@ function playerSourceIcon(name) {
   if (label.includes("autoembed")) {
     return '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/>';
   }
+  if (label.includes("local")) {
+    return '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>';
+  }
   if (label.includes("nontongo")) {
     return '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>';
   }
@@ -620,6 +651,7 @@ function sourceDropdownMarkup(inTrailer, isAnime) {
       badge: stream.quality || "Direct"
     });
   });
+  sources.push({ key: "local", name: "Local File", badge: "Offline / HD" });
 
   const activeKey = activePlayerSourceKey();
   const activeSource = sources.find((source) => source.key === activeKey) || sources[0];
@@ -653,6 +685,22 @@ function syncUrlState() {
   } else if (watchState.type === "anime") {
     url.searchParams.delete("season");
     url.searchParams.set("episode", String(watchState.episode));
+  } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
   } else {
     url.searchParams.delete("season");
     url.searchParams.delete("episode");
@@ -662,6 +710,22 @@ function syncUrlState() {
   url.searchParams.set("player", watchState.playerType);
   if (watchState.type !== "anime" && watchState.playerType === "cinelite") {
     url.searchParams.set("source", "cinelite");
+  } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
   } else {
     url.searchParams.set("source", `server:${watchState.serverIndex}`);
   }
@@ -786,7 +850,14 @@ function getActiveHlsQualityLabel() {
 function hydrateHlsPlayer(video, stream) {
   if (!video || !stream?.url) return;
   if (typeof Hls !== "undefined" && Hls.isSupported()) {
-    const hls = new Hls({ enableWorker: true });
+    const hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      maxBufferLength: 60,
+      maxMaxBufferLength: 120,
+      backBufferLength: 30,
+      fragLoadingMaxRetry: 4
+    });
     watchState.hlsInstance = hls;
     hls.loadSource(stream.url);
     hls.attachMedia(video);
@@ -822,6 +893,197 @@ function hydrateHlsPlayer(video, stream) {
   } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = stream.url;
     video.play().catch(() => {});
+  }
+}
+
+function convertSubtitleToVtt(text, ext = "srt") {
+  const clean = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/^\uFEFF/, "");
+  if (ext === "vtt" || /^WEBVTT/i.test(clean.trim())) return clean;
+  if (ext === "ass" || ext === "ssa") {
+    const lines = ["WEBVTT", ""];
+    const toVttTime = (t) => {
+      const m = /^(\d+):(\d{2}):(\d{2})\.(\d{2})$/.exec(t.trim());
+      if (!m) return "00:00:00.000";
+      return `${m[1].padStart(2, "0")}:${m[2]}:${m[3]}.${m[4]}0`;
+    };
+    clean.split("\n").forEach((line) => {
+      if (!/^Dialogue:/i.test(line)) return;
+      const parts = line.replace(/^Dialogue:\s*/i, "").split(",");
+      if (parts.length < 10) return;
+      const start = toVttTime(parts[1]);
+      const end = toVttTime(parts[2]);
+      const body = parts.slice(9).join(",").replace(/\{[^}]*\}/g, "").replace(/\\N/gi, "\n").trim();
+      if (body) lines.push(`${start} --> ${end}`, body, "");
+    });
+    return lines.join("\n");
+  }
+  if (typeof convertSrtToVtt === "function") return convertSrtToVtt(clean);
+  return `WEBVTT\n\n${clean.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")}`;
+}
+
+function addSubtitleBlobTrack(label, lang, vttText) {
+  const blobUrl = URL.createObjectURL(new Blob([vttText], { type: "text/vtt" }));
+  watchState.blobUrls.push(blobUrl);
+  const subEntry = { label: label || "Custom Sub", lang: lang || "en", src: blobUrl, needsConvert: false };
+  if (watchState.sourceKind === "local") {
+    watchState.localSubtitles = [...watchState.localSubtitles, subEntry];
+    watchState.activeTrackIndex = watchState.localSubtitles.length - 1;
+  } else if (watchState.stream) {
+    watchState.stream.subtitles = [...(watchState.stream.subtitles || []), subEntry];
+    watchState.activeTrackIndex = watchState.stream.subtitles.length - 1;
+  }
+  watchState.ccEnabled = true;
+  const video = $("#playerVideo");
+  if (video) {
+    const trackEl = document.createElement("track");
+    trackEl.kind = "subtitles";
+    trackEl.label = subEntry.label;
+    trackEl.srclang = subEntry.lang;
+    trackEl.src = blobUrl;
+    trackEl.default = true;
+    video.appendChild(trackEl);
+    for (let i = 0; i < video.textTracks.length; i++) {
+      video.textTracks[i].mode = i === video.textTracks.length - 1 ? "showing" : "disabled";
+    }
+    $("#ctrlCC")?.classList.add("is-active");
+    const ccLangBtn = $("#ctrlCCLang");
+    if (ccLangBtn) {
+      ccLangBtn.hidden = false;
+      ccLangBtn.textContent = subEntry.lang.toUpperCase().slice(0, 4);
+    }
+  }
+}
+
+async function handleLocalFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  let videoLoaded = false;
+  for (const file of files) {
+    const name = file.name || "Local media";
+    const ext = (name.split(".").pop() || "").toLowerCase();
+    if (["srt", "vtt", "ass", "ssa"].includes(ext)) {
+      const text = await file.text();
+      const vtt = convertSubtitleToVtt(text, ext);
+      addSubtitleBlobTrack(name.replace(/\.[^.]+$/, ""), "en", vtt);
+      continue;
+    }
+    if (watchState.localFile?.url) {
+      try { URL.revokeObjectURL(watchState.localFile.url); } catch {}
+    }
+    const url = URL.createObjectURL(file);
+    watchState.blobUrls.push(url);
+    watchState.localFile = {
+      name,
+      url,
+      ext,
+      mode: ext === "m3u8" ? "hls" : "video",
+      size: file.size || 0
+    };
+    watchState.sourceKind = "local";
+    watchState.mode = "stream";
+    videoLoaded = true;
+  }
+  if (videoLoaded) renderWatchPlayer();
+}
+
+function ensureAudioEnhancer(video) {
+  if (!video || watchState.audioSource) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaElementSource(video);
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;
+    comp.knee.value = 18;
+    comp.ratio.value = 4;
+    const gain = ctx.createGain();
+    gain.gain.value = watchState.audioBoost || 1;
+    source.connect(comp);
+    comp.connect(gain);
+    gain.connect(ctx.destination);
+    watchState.audioCtx = ctx;
+    watchState.audioSource = source;
+    watchState.audioGain = gain;
+  } catch {}
+}
+
+async function searchOpenSubtitles(query, lang = "eng") {
+  watchState.openSubLoading = true;
+  watchState.openSubError = "";
+  renderOpenSubPanel();
+  try {
+    const imdbId = watchState.details?.external_ids?.imdb_id || "";
+    const results = [];
+    if (imdbId) {
+      const stremioType = watchState.type === "tv" ? "series" : "movie";
+      const stremioId = watchState.type === "tv"
+        ? `${imdbId}:${watchState.season}:${watchState.episode}`
+        : imdbId;
+      const res = await fetch(`https://opensubtitles-v3.strem.io/subtitles/${stremioType}/${stremioId}.json`);
+      if (res.ok) {
+        const data = await res.json();
+        (data?.subtitles || []).forEach((s) => {
+          if (lang !== "all" && s.lang && !String(s.lang).toLowerCase().startsWith(lang.slice(0, 2))) return;
+          results.push({
+            id: s.id || s.url,
+            name: `${watchState.title || "Subtitle"} (${String(s.lang || "en").toUpperCase()})`,
+            lang: String(s.lang || "en").slice(0, 3),
+            url: s.url
+          });
+        });
+      }
+    }
+    if (!results.length && query) {
+      const cleanQ = encodeURIComponent(query.trim());
+      const langSlug = lang === "all" ? "" : `/sublanguageid-${encodeURIComponent(lang)}`;
+      const res = await fetch(`https://rest.opensubtitles.org/search/query-${cleanQ}${langSlug}`, {
+        headers: { "X-User-Agent": "TemporaryUserAgent" }
+      });
+      if (res.ok) {
+        const list = await res.json();
+        (Array.isArray(list) ? list : []).slice(0, 20).forEach((item) => {
+          const dl = item.SubDownloadLink ? String(item.SubDownloadLink).replace(/\.gz$/, "") : "";
+          if (!dl) return;
+          results.push({
+            id: item.IDSubtitleFile || dl,
+            name: item.SubFileName || item.MovieName || query,
+            lang: item.ISO639 || "en",
+            url: dl
+          });
+        });
+      }
+    }
+    watchState.openSubResults = results.slice(0, 24);
+    if (!watchState.openSubResults.length) {
+      watchState.openSubError = "No subtitles found. Try a shorter title or load a local .srt/.vtt/.ass file.";
+    }
+  } catch {
+    watchState.openSubError = "OpenSubtitles request blocked or offline. You can load a local .srt/.vtt/.ass file below.";
+  }
+  watchState.openSubLoading = false;
+  renderOpenSubPanel();
+}
+
+function renderOpenSubPanel() {
+  const panel = $("#openSubPanel");
+  if (!panel) return;
+  panel.hidden = !watchState.openSubOpen;
+  if (!watchState.openSubOpen) return;
+  const listEl = $("#openSubList");
+  const statusEl = $("#openSubStatus");
+  if (statusEl) {
+    statusEl.textContent = watchState.openSubLoading
+      ? "Searching OpenSubtitles…"
+      : watchState.openSubError || (watchState.openSubResults.length ? `${watchState.openSubResults.length} subtitles ready` : "Search OpenSubtitles or upload a local subtitle.");
+  }
+  if (listEl) {
+    listEl.innerHTML = watchState.openSubResults.map((sub, idx) => `
+      <button type="button" class="opensub-item" data-opensub-idx="${idx}">
+        <span class="opensub-item-name">${esc(sub.name)}</span>
+        <span class="opensub-item-lang">${esc(String(sub.lang || "en").toUpperCase())}</span>
+      </button>
+    `).join("");
   }
 }
 
@@ -889,11 +1151,43 @@ function wireWatchControls(streamSeq) {
       if (video.paused) {
         video.play().catch(() => {});
         showPlayerHud("Play");
-      } else {
+      } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
         video.pause();
         showPlayerHud("Paused");
       }
-    } else {
+    } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
       updatePlayIcons(!watchState.isPlaying);
     }
   };
@@ -938,7 +1232,23 @@ function wireWatchControls(streamSeq) {
       seekPlayerBy(-10, "left");
     } else if (relX > 0.66) {
       seekPlayerBy(10, "right");
-    } else {
+    } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
       toggleWatchFullscreen();
     }
   };
@@ -964,7 +1274,23 @@ function wireWatchControls(streamSeq) {
         window.clearTimeout(singleTapTimer);
         lastTapTime = 0;
         handleStageDoubleGesture(touch.clientX);
-      } else {
+      } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
         lastTapTime = now;
         lastTapX = touch.clientX;
         lastTapY = touch.clientY;
@@ -1098,6 +1424,121 @@ function wireWatchControls(streamSeq) {
   $("#likeBtn")?.addEventListener("click", () => toggleTitleVote("like"));
   $("#dislikeBtn")?.addEventListener("click", () => toggleTitleVote("dislike"));
 
+  const localInput = $("#localFileInput");
+  $("#localBrowseBtn")?.addEventListener("click", () => localInput?.click());
+  $("#ctrlLocalFile")?.addEventListener("click", () => localInput?.click());
+  localInput?.addEventListener("change", (ev) => handleLocalFiles(ev.target.files));
+
+  const dropStage = $("#playerStage");
+  if (dropStage) {
+    dropStage.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      dropStage.classList.add("is-drag-over");
+    });
+    dropStage.addEventListener("dragleave", () => dropStage.classList.remove("is-drag-over"));
+    dropStage.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      dropStage.classList.remove("is-drag-over");
+      if (ev.dataTransfer?.files?.length) handleLocalFiles(ev.dataTransfer.files);
+    });
+  }
+
+  $("#ctrlBoost")?.addEventListener("click", () => {
+    const levels = [1, 1.5, 2];
+    const next = levels[(levels.indexOf(watchState.audioBoost || 1) + 1) % levels.length];
+    watchState.audioBoost = next;
+    if (video) ensureAudioEnhancer(video);
+    if (watchState.audioCtx?.state === "suspended") watchState.audioCtx.resume().catch(() => {});
+    if (watchState.audioGain) watchState.audioGain.gain.value = next;
+    const boostBtn = $("#ctrlBoost");
+    if (boostBtn) {
+      boostBtn.textContent = `${Math.round(next * 100)}%`;
+      boostBtn.classList.toggle("is-active", next > 1);
+    }
+    showPlayerHud(`Audio Boost ${Math.round(next * 100)}%`);
+  });
+
+  $("#ctrlPip")?.addEventListener("click", async () => {
+    if (!video || !document.pictureInPictureEnabled) return;
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch {}
+  });
+
+  $("#ctrlOpenSub")?.addEventListener("click", () => {
+    watchState.openSubOpen = !watchState.openSubOpen;
+    $("#ctrlOpenSub")?.classList.toggle("is-active", watchState.openSubOpen);
+    renderOpenSubPanel();
+    if (watchState.openSubOpen && !watchState.openSubResults.length && !watchState.openSubLoading) {
+      const q = $("#openSubQuery")?.value || watchState.title || "";
+      const l = $("#openSubLang")?.value || "eng";
+      if (q || watchState.details?.external_ids?.imdb_id) searchOpenSubtitles(q, l);
+    }
+  });
+
+  $("#localOpenSubQuickBtn")?.addEventListener("click", () => {
+    watchState.openSubOpen = true;
+    renderOpenSubPanel();
+  });
+
+  $("#openSubForm")?.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    searchOpenSubtitles($("#openSubQuery")?.value || "", $("#openSubLang")?.value || "eng");
+  });
+
+  $("#openSubUploadBtn")?.addEventListener("click", () => $("#openSubFileInput")?.click());
+  $("#openSubFileInput")?.addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const ext = (file.name.split(".").pop() || "srt").toLowerCase();
+    const vtt = convertSubtitleToVtt(await file.text(), ext);
+    addSubtitleBlobTrack(file.name.replace(/\.[^.]+$/, ""), "en", vtt);
+    watchState.openSubOpen = false;
+    $("#ctrlOpenSub")?.classList.remove("is-active");
+    renderOpenSubPanel();
+  });
+
+  const shiftActiveSubtitleCues = (delta) => {
+    watchState.subOffsetSec = Number((watchState.subOffsetSec + delta).toFixed(1));
+    const lbl = $("#openSubSyncLabel");
+    if (lbl) lbl.textContent = `${watchState.subOffsetSec >= 0 ? "+" : ""}${watchState.subOffsetSec.toFixed(1)}s`;
+    if (video?.textTracks?.length) {
+      for (const track of video.textTracks) {
+        if (!track.cues) continue;
+        for (const cue of track.cues) {
+          cue.startTime = Math.max(0, cue.startTime + delta);
+          cue.endTime = Math.max(cue.startTime + 0.2, cue.endTime + delta);
+        }
+      }
+      renderSubtitles();
+    }
+  };
+  $("#openSubSyncMinus")?.addEventListener("click", () => shiftActiveSubtitleCues(-0.5));
+  $("#openSubSyncPlus")?.addEventListener("click", () => shiftActiveSubtitleCues(0.5));
+
+  $("#openSubList")?.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("[data-opensub-idx]");
+    if (!btn) return;
+    const item = watchState.openSubResults[Number(btn.dataset.opensubIdx)];
+    if (!item?.url) return;
+    const statusEl = $("#openSubStatus");
+    if (statusEl) statusEl.textContent = "Downloading subtitle…";
+    try {
+      const res = await fetch(item.url);
+      if (!res.ok) throw new Error("Failed");
+      const text = await res.text();
+      const vtt = convertSubtitleToVtt(text, item.url.endsWith(".vtt") ? "vtt" : "srt");
+      addSubtitleBlobTrack(item.name, item.lang || "en", vtt);
+      watchState.openSubOpen = false;
+      $("#ctrlOpenSub")?.classList.remove("is-active");
+      renderOpenSubPanel();
+      showPlayerHud(`Loaded ${item.lang?.toUpperCase() || "Sub"} subtitles`);
+    } catch {
+      if (statusEl) statusEl.textContent = "Could not download this subtitle directly. Try another result or Load File.";
+    }
+  });
+
   if (!wireWatchControls._fsListenersBound) {
     document.addEventListener("fullscreenchange", syncWatchFsUi);
     document.addEventListener("webkitfullscreenchange", syncWatchFsUi);
@@ -1132,6 +1573,13 @@ function wireWatchControls(streamSeq) {
     syncTextTracks();
 
     video.addEventListener("loadedmetadata", () => {
+      const badge = $("#ctrlDecodeBadge");
+      if (badge) {
+        const h = Number(video.videoHeight) || 0;
+        const label = h >= 2100 ? "4K · HW" : h >= 1000 ? "1080p · HW" : h >= 700 ? "720p · HW" : h > 0 ? `${h}p · HW` : "HW";
+        badge.textContent = label;
+        badge.hidden = false;
+      }
       const duration = Number(video.duration);
       if (!Number.isFinite(duration) || duration <= 0) return;
       watchState.progressSupported = true;
@@ -1142,7 +1590,14 @@ function wireWatchControls(streamSeq) {
       }
       setPlaybackStatus("Playback progress sync is ready.");
     });
+    video.addEventListener("error", () => {
+      if (watchState.sourceKind === "local") {
+        setPlaybackStatus("This codec/container could not be decoded natively by your browser (e.g. AC3/DTS audio in MKV). Try MP4/WebM or H.264/AAC MKV.");
+      }
+    });
     video.addEventListener("play", () => {
+      if (watchState.audioBoost > 1) ensureAudioEnhancer(video);
+      if (watchState.audioCtx?.state === "suspended") watchState.audioCtx.resume().catch(() => {});
       updatePlayIcons(true);
       const context = watchState.renderedPlaybackContext;
       if (context && watchState.progressSupported) {
@@ -1293,7 +1748,23 @@ function renderSourcesAndDownloadsHtml() {
         </div>`;
     } else if (savedApiBase) {
       streamRowsHtml = `<p class="note">Click <strong>Fetch Download Links</strong> to scan 13 built-in direct providers.</p>`;
-    } else {
+    } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
       streamRowsHtml = `<p class="note">Connect a self-hosted <code>Inside4ndroid/TMDB-Embed-API</code> URL (e.g. <code>http://localhost:8787</code>) for direct MP4 downloads, or use <strong>SuperEmbed</strong> video hosts above.</p>`;
     }
 
@@ -1324,12 +1795,17 @@ function renderWatchPlayer() {
   watchState.renderId += 1;
   const host = $("#watchPlayerArea");
   const servers = getWatchServers();
-  const stream = watchState.stream || { url: "", mode: "pending", subtitles: [] };
   const isSeries = watchState.type === "tv" || watchState.type === "anime";
   const isAnime = watchState.type === "anime";
   const inTrailer = watchState.mode === "trailer" && Boolean(watchState.activeTrailerKey || watchState.trailerKey);
   const activeTrailerKey = watchState.activeTrailerKey || watchState.trailerKey;
-  const isCinelite = !isAnime && watchState.playerType === "cinelite" && !inTrailer;
+  const isLocalMode = !inTrailer && watchState.sourceKind === "local";
+  const stream = isLocalMode
+    ? (watchState.localFile
+        ? { url: watchState.localFile.url, mode: watchState.localFile.mode, subtitles: watchState.localSubtitles }
+        : { url: "", mode: "local-picker", subtitles: [] })
+    : (watchState.stream || { url: "", mode: "pending", subtitles: [] });
+  const isCinelite = !isAnime && !isLocalMode && watchState.playerType === "cinelite" && !inTrailer;
   const playbackContext = !inTrailer ? getPlaybackContext() : null;
   const contextChanged = Boolean(watchState.renderedPlaybackContext && playbackContext?.playback_key !== watchState.renderedPlaybackContext.playback_key);
   const playerChanged = watchState.renderedPlayerType && watchState.renderedPlayerType !== watchState.playerType;
@@ -1351,13 +1827,15 @@ function renderWatchPlayer() {
   watchState.renderedPlaybackContext = playbackContext;
   watchState.renderedPlayerType = watchState.playerType;
 
-  const activeServerName = isCinelite
-    ? "Cinelite"
-    : watchState.playerType === "nexplay" && watchState.sourceKind === "direct"
-    ? (watchState.directStreams[watchState.activeDirectIndex]?.name || "Direct MP4/HLS")
-    : watchState.playerType === "nexplay"
-      ? (servers[watchState.serverIndex]?.name || "NexPlay")
-      : "Player";
+  const activeServerName = isLocalMode
+    ? (watchState.localFile?.name || "Local File")
+    : isCinelite
+      ? "Cinelite"
+      : watchState.playerType === "nexplay" && watchState.sourceKind === "direct"
+      ? (watchState.directStreams[watchState.activeDirectIndex]?.name || "Direct MP4/HLS")
+      : watchState.playerType === "nexplay"
+        ? (servers[watchState.serverIndex]?.name || "NexPlay")
+        : "Player";
 
   const subTitle = inTrailer
     ? `${isAnime ? "Anime" : isSeries ? "TV Series" : "Movie"} · Official Trailer`
@@ -1411,6 +1889,22 @@ function renderWatchPlayer() {
     stageMedia = `
       <video id="playerVideo" class="player-video"${srcAttr}${corsAttr} playsinline>${tracks}</video>
       <div class="player-subtitles" id="playerSubtitles" aria-live="polite" hidden></div>`;
+  } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
   } else {
     stageMedia = `
       ${backdropImg}
@@ -1461,13 +1955,47 @@ function renderWatchPlayer() {
             <span class="player-time" id="playerTime">00:00 / --:--</span>
           </div>
           <div class="player-ctrl-right">
+            <span class="ctrl-decode-badge" id="ctrlDecodeBadge" hidden>HW</span>
+            <button type="button" class="ctrl-btn ${watchState.audioBoost > 1 ? "is-active" : ""}" id="ctrlBoost" aria-label="Studio Audio Boost" title="Audio Boost (${Math.round((watchState.audioBoost || 1) * 100)}%)">${Math.round((watchState.audioBoost || 1) * 100)}%</button>
             <button type="button" class="ctrl-btn" id="ctrlQuality" aria-label="Video quality" hidden>Auto</button>
             <button type="button" class="ctrl-btn player-speed-btn" id="ctrlSpeed" aria-label="Playback speed (< / >)" title="Playback speed (< / >)">${watchState.speed}x</button>
             <button type="button" class="ctrl-btn ${watchState.ccEnabled ? "is-active" : ""}" id="ctrlCC" aria-label="Subtitles (C)" title="Subtitles (C)">CC</button>
             <button type="button" class="ctrl-btn" id="ctrlCCLang" aria-label="Cycle subtitle track" hidden>SUB</button>
+            <button type="button" class="ctrl-btn ${watchState.openSubOpen ? "is-active" : ""}" id="ctrlOpenSub" aria-label="OpenSubtitles Plugin" title="OpenSubtitles Plugin">OS</button>
+            ${isLocalMode ? `<button type="button" class="ctrl-btn" id="ctrlLocalFile" aria-label="Change local file" title="Change local file">File</button><input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>` : ""}
+            <button type="button" class="ctrl-btn" id="ctrlPip" aria-label="Picture in Picture" title="Picture in Picture">PiP</button>
             <button type="button" class="ctrl-btn ${watchState.theater ? "is-active" : ""}" id="ctrlTheater" aria-label="Wide mode (T)" title="Wide mode (T)">Wide</button>
             <button type="button" class="ctrl-btn" id="ctrlFs" aria-label="Fullscreen (F)" title="Fullscreen (F)">${FS_ENTER_ICON}</button>
           </div>
+        </div>
+        <div class="opensub-panel" id="openSubPanel" hidden>
+          <div class="opensub-head">
+            <strong>OpenSubtitles Plugin</strong>
+            <div class="opensub-sync">
+              <button type="button" class="opensub-sync-btn" id="openSubSyncMinus" title="Delay -0.5s">-0.5s</button>
+              <span id="openSubSyncLabel">${watchState.subOffsetSec >= 0 ? "+" : ""}${watchState.subOffsetSec.toFixed(1)}s</span>
+              <button type="button" class="opensub-sync-btn" id="openSubSyncPlus" title="Advance +0.5s">+0.5s</button>
+            </div>
+          </div>
+          <form class="opensub-form" id="openSubForm">
+            <input type="text" id="openSubQuery" class="opensub-input" value="${esc(watchState.title || watchState.localFile?.name || "")}" placeholder="Movie or series name...">
+            <select id="openSubLang" class="opensub-select" aria-label="Subtitle language">
+              <option value="eng">English</option>
+              <option value="mal">Malayalam</option>
+              <option value="hin">Hindi</option>
+              <option value="tam">Tamil</option>
+              <option value="spa">Spanish</option>
+              <option value="fre">French</option>
+              <option value="jpn">Japanese</option>
+              <option value="kor">Korean</option>
+              <option value="all">All</option>
+            </select>
+            <button type="submit" class="btn opensub-search-btn">Search</button>
+            <button type="button" class="btn-ghost opensub-upload-btn" id="openSubUploadBtn">Load File</button>
+            <input type="file" id="openSubFileInput" accept=".srt,.vtt,.ass,.ssa" hidden>
+          </form>
+          <p class="opensub-status" id="openSubStatus">Search OpenSubtitles or upload a local .srt / .vtt / .ass file.</p>
+          <div class="opensub-list" id="openSubList"></div>
         </div>
       </div>`;
 
@@ -1899,7 +2427,23 @@ async function refreshWatchStream() {
             .replace(/\{episode\}/g, encodeURIComponent(watchState.episode));
           stream = { url: built, mode: "iframe", subtitles: [] };
         }
-      } else {
+      } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
         stream = await resolveNextStream({
           id: watchState.id,
           type: watchState.type,
@@ -1933,6 +2477,16 @@ async function refreshWatchStream() {
 }
 
 function selectPlayerSource(sourceKey) {
+  if (sourceKey === "local") {
+    if (activePlayerSourceKey() === "local") return;
+    saveCurrentPlaybackSnapshot({ keepalive: true });
+    watchState.sourceKind = "local";
+    watchState.activeDirectIndex = -1;
+    watchState.mode = "stream";
+    renderWatchPlayer();
+    return;
+  }
+
   if (sourceKey === "cinelite" && watchState.type !== "anime") {
     if (activePlayerSourceKey() === sourceKey) return;
     saveCurrentPlaybackSnapshot({ keepalive: true });
@@ -2274,7 +2828,23 @@ function bindWatchEvents() {
         window.triggerThanosSnap(cardEl, () => { window.location.href = url; });
       } else if (typeof window.closeWithClapperboard === "function") {
         window.closeWithClapperboard(() => { window.location.href = url; }, cardTitle, "full");
-      } else {
+      } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
         window.location.href = url;
       }
     }
@@ -2310,7 +2880,23 @@ function bindWatchEvents() {
       const cardTitle = e.target.dataset.title || e.target.querySelector(".t")?.textContent?.trim() || "";
       if (typeof window.closeWithClapperboard === "function") {
         window.closeWithClapperboard(() => { window.location.href = url; }, cardTitle, "full");
-      } else {
+      } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
         window.location.href = url;
       }
       return;
@@ -2347,7 +2933,23 @@ function bindWatchEvents() {
       if (ccBtn) {
         ccBtn.click();
         showPlayerHud(watchState.ccEnabled ? "Captions On" : "Captions Off");
-      } else {
+      } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
         showPlayerHud("Captions (C)");
       }
     } else if (k === "m") {
@@ -2455,6 +3057,22 @@ async function initWatch() {
   } else if (requestedPlayer === "nexplay" && type !== "anime") {
     watchState.playerType = "nexplay";
     watchState.serverIndex = savedSource.playerType === "nexplay" ? savedSource.serverIndex : 0;
+  } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
   } else {
     const userSettings = window.APSettings?.get?.() || {};
     const prefSrv = userSettings.preferredServer || "auto";
@@ -2474,7 +3092,23 @@ async function initWatch() {
       const audioIdx = wantDub ? servers.findIndex((s) => s.category === "dub") : 0;
       watchState.playerType = "nexplay";
       watchState.serverIndex = audioIdx >= 0 ? audioIdx : 0;
-    } else {
+    } else if (stream.mode === "local-picker") {
+    stageMedia = `
+      ${backdropImg}
+      <div class="local-dropzone" id="localFileDropzone">
+        <input type="file" id="localFileInput" accept="video/*,.mkv,.mp4,.webm,.mov,.m4v,.avi,.m3u8,.ts,.srt,.vtt,.ass,.ssa" multiple hidden>
+        <div class="local-drop-icon" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M12 10v6"/><path d="m9 13 3-3 3 3"/></svg>
+        </div>
+        <h3>Play Local Video</h3>
+        <p>Drop a video &amp; subtitle file here, or browse from your device. Hardware-accelerated decoding with Studio Audio Boost &amp; OpenSubtitles.</p>
+        <div class="local-drop-actions">
+          <button type="button" class="btn" id="localBrowseBtn">Choose Video / Subtitle</button>
+          <button type="button" class="btn-ghost" id="localOpenSubQuickBtn">OpenSubtitles Plugin</button>
+        </div>
+        <span class="local-drop-formats">MP4 · MKV · WebM · MOV · M4V · HLS (.m3u8) · SRT / VTT / ASS</span>
+      </div>`;
+  } else {
       watchState.playerType = servers.length ? "nexplay" : "cinelite";
       watchState.serverIndex = 0;
     }
@@ -2561,7 +3195,7 @@ async function initWatch() {
     const d = type === "anime" && window.APAnime
       ? await window.APAnime.fetchAnimeDetails(rawId)
       : await tmdb(`/${type}/${rawId}`, {
-          append_to_response: "videos,watch/providers,credits,recommendations,similar,images,release_dates,content_ratings",
+          append_to_response: "videos,watch/providers,credits,recommendations,similar,images,release_dates,content_ratings,external_ids",
           include_video_language: "en,ml,hi,ta,null",
           include_image_language: "en,ml,hi,ta,null"
         });

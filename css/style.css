@@ -9250,3 +9250,207 @@ html.compact-density .profile-history-grid {
   text-transform: uppercase;
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
 }
+
+/* ══ Local File Player & OpenSubtitles Plugin ══ */
+.player-stage.is-drag-over {
+  outline: 2px dashed var(--accent-bright);
+  outline-offset: -8px;
+}
+
+.local-dropzone {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 36px 24px;
+  max-width: 520px;
+  margin: auto;
+}
+
+.local-drop-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 75%, transparent);
+  color: var(--accent-bright);
+  box-shadow: 0 0 24px var(--accent-glow);
+}
+
+.local-dropzone h3 {
+  font-size: 1.25rem;
+  font-weight: 800;
+}
+
+.local-dropzone p {
+  font-size: 0.88rem;
+  color: var(--mute);
+  line-height: 1.5;
+}
+
+.local-drop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.local-drop-formats {
+  font-size: 0.74rem;
+  color: rgba(255, 255, 255, 0.45);
+  letter-spacing: 0.04em;
+}
+
+.ctrl-decode-badge {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.opensub-panel {
+  position: absolute;
+  right: 14px;
+  bottom: 64px;
+  z-index: 30;
+  width: min(410px, calc(100% - 28px));
+  max-height: 330px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(10, 10, 14, 0.94);
+  border: 1px solid var(--line-bright);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.84), 0 0 24px var(--accent-soft);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.opensub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.opensub-head strong {
+  font-size: 0.92rem;
+}
+
+.opensub-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--mute);
+}
+
+.opensub-sync-btn {
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.opensub-sync-btn:hover {
+  border-color: var(--accent-bright);
+}
+
+.opensub-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.opensub-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.opensub-select {
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(16, 16, 22, 0.96);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.opensub-search-btn,
+.opensub-upload-btn {
+  padding: 7px 11px;
+  font-size: 0.8rem;
+}
+
+.opensub-status {
+  font-size: 0.78rem;
+  color: var(--mute);
+}
+
+.opensub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 155px;
+}
+
+.opensub-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.opensub-item:hover {
+  border-color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+
+.opensub-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.opensub-item-lang {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--accent-bright);
+  flex-shrink: 0;
+}

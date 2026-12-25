@@ -107,6 +107,7 @@ const watchState = {
   openSubResults: [],
   openSubLoading: false,
   openSubError: "",
+  localTranscoded: false,
   hlsInstance: null,
   blobUrls: [],
   directAbort: null,
@@ -926,16 +927,114 @@ async function handleLocalFiles(fileList) {
     watchState.blobUrls.push(url);
     watchState.localFile = {
       name,
+      file,
       url,
       ext,
       mode: ext === "m3u8" ? "hls" : "video",
       size: file.size || 0
     };
+    watchState.localTranscoded = false;
     watchState.sourceKind = "local";
     watchState.mode = "stream";
     videoLoaded = true;
   }
   if (videoLoaded) renderWatchPlayer();
+}
+
+async function fetchToBlobUrl(url, mime) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url}`);
+  const buf = await res.arrayBuffer();
+  return URL.createObjectURL(new Blob([buf], { type: mime }));
+}
+
+function loadExternalScript(src) {
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) return resolve();
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error(`Failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
+async function transcodeLocalFileFallback(localEntry) {
+  const stage = $("#playerStage");
+  if (!stage || !localEntry?.file || watchState.localTranscoded) return;
+  watchState.localTranscoded = true;
+
+  stage.querySelector("#localDecodeOverlay")?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = "localDecodeOverlay";
+  overlay.className = "local-decode-overlay";
+  overlay.innerHTML = `
+    <div class="local-decode-card">
+      <div class="local-decode-spinner" aria-hidden="true"></div>
+      <h3>Decoding Audio / Container</h3>
+      <p id="localDecodeMsg">Loading in-browser decoder for <strong>${esc(localEntry.name)}</strong>…</p>
+      <div class="local-decode-bar"><div class="local-decode-fill" id="localDecodeFill" style="width:6%"></div></div>
+      <div class="local-drop-actions">
+        <button type="button" class="btn-ghost" id="localDecodePickBtn">Choose Another File</button>
+      </div>
+    </div>`;
+  stage.appendChild(overlay);
+  overlay.querySelector("#localDecodePickBtn")?.addEventListener("click", () => $("#localFileInput")?.click());
+
+  const setMsg = (txt) => {
+    const el = overlay.querySelector("#localDecodeMsg");
+    if (el) el.textContent = txt;
+  };
+  const setPct = (pct) => {
+    const el = overlay.querySelector("#localDecodeFill");
+    if (el) el.style.width = `${Math.max(4, Math.min(100, Math.round(pct)))}%`;
+  };
+
+  try {
+    await loadExternalScript("https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js");
+    const FFmpegNS = window.FFmpegWASM;
+    if (!FFmpegNS?.FFmpeg) throw new Error("Decoder unavailable");
+    const ffmpeg = new FFmpegNS.FFmpeg();
+    ffmpeg.on("progress", ({ progress }) => {
+      const pct = Math.max(8, Math.min(98, Math.round((Number(progress) || 0) * 100)));
+      setPct(pct);
+      setMsg(`Remuxing & decoding audio for browser playback… ${pct}%`);
+    });
+
+    setMsg("Initializing hardware-compatible decoder…");
+    const [classWorkerURL, coreURL, wasmURL] = await Promise.all([
+      fetchToBlobUrl("https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.10/dist/umd/814.ffmpeg.js", "text/javascript"),
+      fetchToBlobUrl("https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js", "text/javascript"),
+      fetchToBlobUrl("https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm", "application/wasm")
+    ]);
+    await ffmpeg.load({ classWorkerURL, coreURL, wasmURL });
+
+    const inName = `input.${localEntry.ext || "mkv"}`;
+    const bytes = new Uint8Array(await localEntry.file.arrayBuffer());
+    await ffmpeg.writeFile(inName, bytes);
+
+    setMsg("Remuxing video & converting audio to AAC…");
+    let code = await ffmpeg.exec(["-i", inName, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "out.mp4"]);
+    let outData = code === 0 ? await ffmpeg.readFile("out.mp4").catch(() => null) : null;
+
+    if (!outData || !outData.length) {
+      setMsg("Transcoding video & audio to H.264/AAC MP4…");
+      code = await ffmpeg.exec(["-i", inName, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "out.mp4"]);
+      outData = code === 0 ? await ffmpeg.readFile("out.mp4").catch(() => null) : null;
+    }
+
+    if (!outData || !outData.length) throw new Error("Could not decode file");
+    const outUrl = URL.createObjectURL(new Blob([outData.buffer], { type: "video/mp4" }));
+    watchState.blobUrls.push(outUrl);
+    watchState.localFile = { ...localEntry, url: outUrl, ext: "mp4", mode: "video" };
+    try { ffmpeg.terminate(); } catch {}
+    renderWatchPlayer();
+  } catch (err) {
+    console.error("In-browser decode error:", err);
+    setMsg("Could not decode this file in browser (file may be too large for WASM memory or offline). Try MP4/WebM or H.264/AAC MKV.");
+    setPct(100);
+  }
 }
 
 function ensureAudioEnhancer(video) {
@@ -1480,7 +1579,11 @@ function wireWatchControls(streamSeq) {
     });
     video.addEventListener("error", () => {
       if (watchState.sourceKind === "local") {
-        setPlaybackStatus("This codec/container could not be decoded natively by your browser (e.g. AC3/DTS audio in MKV). Try MP4/WebM or H.264/AAC MKV.");
+        if (!watchState.localTranscoded && watchState.localFile?.file) {
+          transcodeLocalFileFallback(watchState.localFile);
+        } else {
+          setPlaybackStatus("This codec/container could not be decoded. Try MP4/WebM or H.264/AAC MKV.");
+        }
       }
     });
     video.addEventListener("play", () => {
